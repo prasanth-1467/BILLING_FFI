@@ -11,7 +11,13 @@ app.use(cors());
 app.use(express.json());
 app.use(morgan("dev"));
 
-mongoose.connect(process.env.MONGO_URI)
+mongoose.connect(process.env.MONGO_URI, {
+  family: 4,
+  serverSelectionTimeoutMS: 5000,
+  minPoolSize: 1,
+  maxPoolSize: 10,
+  socketTimeoutMS: 45000,
+})
   .then(async () => {
     console.log("MongoDB Connected");
     try {
