@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import api from './services/api';
 import MainLayout from './layout/MainLayout';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
@@ -24,6 +25,11 @@ const ProtectedRoute = () => {
 };
 
 function App() {
+  // Pre-warm backend on initial page load to eliminate cold-start delay
+  useEffect(() => {
+    api.get('/health').catch(() => {});
+  }, []);
+
   return (
     <ThemeProvider>
       <ToastProvider>

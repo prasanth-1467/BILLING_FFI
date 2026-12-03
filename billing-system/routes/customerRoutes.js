@@ -2,10 +2,33 @@ const express = require("express");
 const router = express.Router();
 const Customer = require("../models/Customer");
 
-// Add customer
+// Add customer (with duplicate check by valid GSTIN or phone)
 router.post("/", async (req, res) => {
   try {
-    const customer = new Customer(req.body);
+    const { phone, gstNumber } = req.body;
+    const cleanPhone = String(phone || "").trim();
+    const cleanGst = String(gstNumber || "").trim().toUpperCase();
+
+    const orConditions = [];
+    if (cleanPhone) {
+      orConditions.push({ phone: cleanPhone });
+    }
+    if (cleanGst && cleanGst !== "URD") {
+      orConditions.push({ gstNumber: new RegExp(`^${cleanGst.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") });
+    }
+
+    if (orConditions.length > 0) {
+      const existing = await Customer.findOne({ $or: orConditions });
+      if (existing) {
+        return res.json(existing);
+      }
+    }
+
+    const customer = new Customer({
+      ...req.body,
+      phone: cleanPhone || undefined,
+      gstNumber: cleanGst || undefined
+    });
     await customer.save();
     res.json(customer);
   } catch (err) {
