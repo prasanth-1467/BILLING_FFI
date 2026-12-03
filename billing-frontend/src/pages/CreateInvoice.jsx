@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useToast } from '../context/ToastContext';
+import SaveCustomerModal from '../components/common/SaveCustomerModal';
+import { shouldPromptSaveCustomer } from '../utils/customerMatch';
 
 const MY_STATE_NORMALIZED = 'tamilnadu';
 
@@ -74,6 +76,8 @@ const CreateInvoice = () => {
         address: '',
         state: 'Tamil Nadu'
     });
+    const [showSaveCustomerModal, setShowSaveCustomerModal] = useState(false);
+    const [savingCustomer, setSavingCustomer] = useState(false);
 
     const [productMode, setProductMode] = useState('select'); // 'select' | 'manual'
     const [selectedProductCode, setSelectedProductCode] = useState('');
@@ -524,41 +528,24 @@ const CreateInvoice = () => {
         };
     }, [items, discountPercent]);
 
-    // Handle Form Submit
-    const handleSaveInvoice = async (e) => {
-        e.preventDefault();
-
-        // Validations
-        if (customerMode === 'select' && !selectedCustomerId) {
-            alert('Please select a customer.');
-            return;
-        }
-        if (customerMode === 'manual' && !manualCustomer.name) {
-            alert('Please enter a manual customer name.');
-            return;
-        }
-        if (!invoiceNumber || !invoiceNumber.trim()) {
-            alert('Please enter a mandatory Invoice Number.');
-            return;
-        }
-        if (items.length === 0) {
-            alert('Please add at least one item to the invoice.');
-            return;
-        }
-
+    // Execute actual invoice save/update
+    const submitInvoice = async (overrideCustomerId = null) => {
         setLoading(true);
+
+        const finalCustomerId = overrideCustomerId || (customerMode === 'select' ? selectedCustomerId : null);
+        const useManualFields = customerMode === 'manual' && !overrideCustomerId;
 
         const payload = {
             invoiceNumber: invoiceNumber ? invoiceNumber.trim() : null,
-            customerId: customerMode === 'select' ? selectedCustomerId : null,
+            customerId: finalCustomerId,
 
             // Manual customer fields
-            customerName: customerMode === 'manual' ? manualCustomer.name : null,
-            customerGSTIN: customerMode === 'manual' ? manualCustomer.gstNumber || 'URD' : null,
-            customerAddress: customerMode === 'manual' ? manualCustomer.address : null,
-            customerState: customerMode === 'manual' ? manualCustomer.state : null,
-            customerPhone: customerMode === 'manual' ? manualCustomer.phone : null,
-            customerEmail: customerMode === 'manual' ? manualCustomer.email : null,
+            customerName: useManualFields ? manualCustomer.name : null,
+            customerGSTIN: useManualFields ? manualCustomer.gstNumber || 'URD' : null,
+            customerAddress: useManualFields ? manualCustomer.address : null,
+            customerState: useManualFields ? manualCustomer.state : null,
+            customerPhone: useManualFields ? manualCustomer.phone : null,
+            customerEmail: useManualFields ? manualCustomer.email : null,
 
             items: items.map((item) => ({
                 productId: item.productId,
@@ -608,6 +595,78 @@ const CreateInvoice = () => {
         } finally {
             setLoading(false);
         }
+    };
+
+    // Handle Form Submit
+    const handleSaveInvoice = async (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+
+        // Validations
+        if (customerMode === 'select' && !selectedCustomerId) {
+            alert('Please select a customer.');
+            return;
+        }
+        if (customerMode === 'manual' && !manualCustomer.name) {
+            alert('Please enter a manual customer name.');
+            return;
+        }
+        if (!invoiceNumber || !invoiceNumber.trim()) {
+            alert('Please enter a mandatory Invoice Number.');
+            return;
+        }
+        if (items.length === 0) {
+            alert('Please add at least one item to the invoice.');
+            return;
+        }
+
+        if (customerMode === 'manual' && shouldPromptSaveCustomer(manualCustomer, customers)) {
+            setShowSaveCustomerModal(true);
+            return;
+        }
+
+        await submitInvoice(null);
+    };
+
+    const handleConfirmSaveCustomer = async () => {
+        setSavingCustomer(true);
+        try {
+            const res = await api.post('/customers', {
+                name: manualCustomer.name.trim(),
+                phone: (manualCustomer.phone || '').trim(),
+                email: (manualCustomer.email || '').trim(),
+                gstNumber: (manualCustomer.gstNumber || '').trim() || 'URD',
+                address: (manualCustomer.address || '').trim(),
+                state: manualCustomer.state || 'Tamil Nadu'
+            });
+            const savedCustomer = res.data;
+            const newId = savedCustomer?._id || savedCustomer?.id;
+            if (savedCustomer && newId) {
+                setCustomers((prev) =>
+                    prev.some((c) => (c._id || c.id) === newId) ? prev : [...prev, savedCustomer]
+                );
+            }
+            setShowSaveCustomerModal(false);
+            showToast({
+                title: 'Customer Saved',
+                description: `${manualCustomer.name.trim()} added to customer database.`,
+                type: 'invoice'
+            });
+            await submitInvoice(newId || null);
+        } catch (error) {
+            console.error('Failed to save customer:', error);
+            showToast({
+                title: 'Customer Save Failed',
+                description: error.response?.data?.error || 'Could not save customer to database.',
+                type: 'alert'
+            });
+        } finally {
+            setSavingCustomer(false);
+        }
+    };
+
+    const handleSkipSaveCustomer = async () => {
+        setShowSaveCustomerModal(false);
+        await submitInvoice(null);
     };
 
     if (pageLoading) {
@@ -1444,6 +1503,16 @@ const CreateInvoice = () => {
                     </div>
                 </div>
             </div>
+
+            <SaveCustomerModal
+                isOpen={showSaveCustomerModal}
+                onClose={() => setShowSaveCustomerModal(false)}
+                onSaveAndContinue={handleConfirmSaveCustomer}
+                onSkipAndContinue={handleSkipSaveCustomer}
+                customerData={manualCustomer}
+                documentLabel="Invoice"
+                loading={savingCustomer}
+            />
         </div>
     );
 };

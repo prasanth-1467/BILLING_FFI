@@ -4,6 +4,8 @@ import { Plus, Trash2, Save, FileCheck, Calculator, User, Loader, FileText, Arro
 import { useNavigate, useParams } from 'react-router-dom';
 import usePersistentState from '../hooks/usePersistentState';
 import { useToast } from '../context/ToastContext';
+import SaveCustomerModal from '../components/common/SaveCustomerModal';
+import { shouldPromptSaveCustomer } from '../utils/customerMatch';
 
 // Treat Tamil Nadu as the home/intra state.
 // We normalize by removing spaces and comparing case-insensitively.
@@ -62,9 +64,11 @@ const Quotation = () => {
         address: '',
         state: 'Tamil Nadu'
     });
+    const [showSaveCustomerModal, setShowSaveCustomerModal] = useState(false);
+    const [savingCustomer, setSavingCustomer] = useState(false);
 
     const [productMode, setProductMode] = useState('select'); // 'select' | 'manual'
-    const [selectedProductCode, setSelectedProductCode] = usePersistentState('quotation_v3.selectedProductCode', '');
+    const [selectedProductCode, setSelectedProductCode] = usePersistentState('quotation_v3.selectedProductCode', '', !isEditMode);
     
     // Enhanced Manual Product State (mirrors Invoice module)
     const [manualProduct, setManualProduct] = useState({
@@ -80,21 +84,21 @@ const Quotation = () => {
     });
 
     // Quotation Items Table State
-    const [items, setItems] = usePersistentState('quotation_v3.items', []);
-    const [discountPercent, setDiscountPercent] = usePersistentState('quotation_v3.discountPercent', 0);
+    const [items, setItems] = usePersistentState('quotation_v3.items', [], !isEditMode);
+    const [discountPercent, setDiscountPercent] = usePersistentState('quotation_v3.discountPercent', 0, !isEditMode);
     const [quoteNumber, setQuoteNumber] = useState('');
-    const [lastSavedQuoteId, setLastSavedQuoteId] = usePersistentState('quotation_v3.lastSavedQuoteId', '');
+    const [lastSavedQuoteId, setLastSavedQuoteId] = useState('');
 
     // Ship To State
-    const [isShipSameAsBill, setIsShipSameAsBill] = usePersistentState('quotation_v3.isShipSameAsBill', true);
-    const [includeShippingAddress, setIncludeShippingAddress] = usePersistentState('quotation_v3.includeShippingAddress', false);
+    const [isShipSameAsBill, setIsShipSameAsBill] = usePersistentState('quotation_v3.isShipSameAsBill', true, !isEditMode);
+    const [includeShippingAddress, setIncludeShippingAddress] = usePersistentState('quotation_v3.includeShippingAddress', false, !isEditMode);
     const [shipTo, setShipTo] = usePersistentState('quotation_v3.shipTo', {
         name: '',
         address: '',
         state: '',
         city: '',
         phone: ''
-    });
+    }, !isEditMode);
 
     // Sync Customer search text with Selected ID
     useEffect(() => {
@@ -519,37 +523,23 @@ const Quotation = () => {
         };
     }, [items, discountPercent]);
 
-    // Handle Save Quotation Submit
-    const handleSave = async () => {
-        if (customerMode === 'select' && !selectedCustomerId) {
-            alert("Please select a customer.");
-            return;
-        }
-        if (customerMode === 'manual' && !manualCustomer.name) {
-            alert("Please enter a manual customer name.");
-            return;
-        }
-        if (!quoteNumber || !quoteNumber.trim()) {
-            alert("Please enter a mandatory Quotation Number.");
-            return;
-        }
-        if (items.length === 0) {
-            alert("Please add at least one item to the quotation.");
-            return;
-        }
-
+    // Execute actual quotation save/update
+    const submitQuotation = async (overrideCustomerId = null) => {
         setLoading(true);
+
+        const finalCustomerId = overrideCustomerId || (customerMode === 'select' ? selectedCustomerId : null);
+        const useManualFields = customerMode === 'manual' && !overrideCustomerId;
 
         const payload = {
             quoteNumber: quoteNumber ? quoteNumber.trim() : null,
-            customerId: customerMode === 'select' ? selectedCustomerId : null,
+            customerId: finalCustomerId,
             
             // Manual customer fields
-            customerName: customerMode === 'manual' ? manualCustomer.name : null,
-            customerGSTIN: customerMode === 'manual' ? manualCustomer.gstNumber || 'URD' : null,
-            customerAddress: customerMode === 'manual' ? manualCustomer.address : null,
-            customerState: customerMode === 'manual' ? manualCustomer.state : null,
-            customerPhone: customerMode === 'manual' ? manualCustomer.phone : null,
+            customerName: useManualFields ? manualCustomer.name : null,
+            customerGSTIN: useManualFields ? manualCustomer.gstNumber || 'URD' : null,
+            customerAddress: useManualFields ? manualCustomer.address : null,
+            customerState: useManualFields ? manualCustomer.state : null,
+            customerPhone: useManualFields ? manualCustomer.phone : null,
             
             items: items.map(item => ({
                 productId: item.productId,
@@ -582,15 +572,29 @@ const Quotation = () => {
                 const qNum = res?.data?.quoteNumber || quoteNumber || 'New';
                 if (quoteId) setLastSavedQuoteId(quoteId);
 
-                // Clear form on success
+                // Clear form & draft persistence on success
                 setItems([]);
                 setSelectedCustomerId('');
                 setCustomerSearchText('');
+                setSelectedProductCode('');
                 setManualCustomer({ name: '', phone: '', gstNumber: '', address: '', state: 'Tamil Nadu' });
                 setDiscountPercent(0);
                 setQuoteNumber('');
                 setIsShipSameAsBill(true);
+                setIncludeShippingAddress(false);
                 setShipTo({ name: '', address: '', state: '', city: '', phone: '' });
+
+                [
+                    'quotation_v3.selectedProductCode',
+                    'quotation_v3.items',
+                    'quotation_v3.discountPercent',
+                    'quotation_v3.lastSavedQuoteId',
+                    'quotation_v3.isShipSameAsBill',
+                    'quotation_v3.includeShippingAddress',
+                    'quotation_v3.shipTo'
+                ].forEach((k) => {
+                    try { window.localStorage.removeItem(k); } catch {}
+                });
 
                 showToast({
                     title: 'Quotation Generated',
@@ -609,6 +613,74 @@ const Quotation = () => {
         } finally {
             setLoading(false);
         }
+    };
+
+    // Handle Save Quotation Submit
+    const handleSave = async () => {
+        if (customerMode === 'select' && !selectedCustomerId) {
+            alert("Please select a customer.");
+            return;
+        }
+        if (customerMode === 'manual' && !manualCustomer.name) {
+            alert("Please enter a manual customer name.");
+            return;
+        }
+        if (!quoteNumber || !quoteNumber.trim()) {
+            alert("Please enter a mandatory Quotation Number.");
+            return;
+        }
+        if (items.length === 0) {
+            alert("Please add at least one item to the quotation.");
+            return;
+        }
+
+        if (customerMode === 'manual' && shouldPromptSaveCustomer(manualCustomer, customers)) {
+            setShowSaveCustomerModal(true);
+            return;
+        }
+
+        await submitQuotation(null);
+    };
+
+    const handleConfirmSaveCustomer = async () => {
+        setSavingCustomer(true);
+        try {
+            const res = await api.post('/customers', {
+                name: manualCustomer.name.trim(),
+                phone: (manualCustomer.phone || '').trim(),
+                gstNumber: (manualCustomer.gstNumber || '').trim() || 'URD',
+                address: (manualCustomer.address || '').trim(),
+                state: manualCustomer.state || 'Tamil Nadu'
+            });
+            const savedCustomer = res.data;
+            const newId = savedCustomer?._id || savedCustomer?.id;
+            if (savedCustomer && newId) {
+                setCustomers((prev) =>
+                    prev.some((c) => (c._id || c.id) === newId) ? prev : [...prev, savedCustomer]
+                );
+            }
+            setShowSaveCustomerModal(false);
+            showToast({
+                title: 'Customer Saved',
+                description: `${manualCustomer.name.trim()} added to customer database.`,
+                type: 'quotation'
+            });
+            await submitQuotation(newId || null);
+        } catch (error) {
+            console.error('Failed to save customer:', error);
+            showToast({
+                title: 'Customer Save Failed',
+                description: error.response?.data?.error || 'Could not save customer to database.',
+                type: 'alert'
+            });
+        } finally {
+            setSavingCustomer(false);
+        }
+    };
+
+    const handleSkipSaveCustomer = async () => {
+        setShowSaveCustomerModal(false);
+        await submitQuotation(null);
     };
 
     const handleConvertToInvoice = async () => {
@@ -1409,6 +1481,16 @@ const Quotation = () => {
                 </div>
 
             </div>
+
+            <SaveCustomerModal
+                isOpen={showSaveCustomerModal}
+                onClose={() => setShowSaveCustomerModal(false)}
+                onSaveAndContinue={handleConfirmSaveCustomer}
+                onSkipAndContinue={handleSkipSaveCustomer}
+                customerData={manualCustomer}
+                documentLabel="Quotation"
+                loading={savingCustomer}
+            />
         </div>
     );
 };
