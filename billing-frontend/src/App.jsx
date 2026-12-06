@@ -5,6 +5,7 @@ import MainLayout from './layout/MainLayout';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import Products from './pages/Products';
+import Inventory from './pages/Inventory';
 import Customers from './pages/Customers';
 import Quotation from './pages/Quotation';
 import Quotations from './pages/Quotations';
@@ -19,9 +20,21 @@ import { isAuthenticated } from './services/authService';
 import EWayBillSandbox from './pages/EWayBillSandbox';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 const ProtectedRoute = () => {
-  return isAuthenticated() ? <Outlet /> : <Navigate to="/login" replace />;
+  const authed = isAuthenticated();
+
+  useEffect(() => {
+    if (!authed) return;
+    api.get('/auth/me').then((res) => {
+      if (res.data) {
+        localStorage.setItem('user', JSON.stringify(res.data));
+      }
+    }).catch(() => {});
+  }, [authed]);
+
+  return authed ? <Outlet /> : <Navigate to="/login" replace />;
 };
 
 function App() {
@@ -31,9 +44,10 @@ function App() {
   }, []);
 
   return (
-    <ThemeProvider>
-      <ToastProvider>
-        <BrowserRouter>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <ToastProvider>
+          <BrowserRouter>
           <Routes>
         <Route path="/login" element={<Login />} />
 
@@ -47,6 +61,7 @@ function App() {
           <Route element={<MainLayout />}>
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="products" element={<Products />} />
+            <Route path="inventory" element={<Inventory />} />
             <Route path="customers" element={<Customers />} />
             <Route path="quotation" element={<Quotation />} />
             <Route path="quotations" element={<Quotations />} />
@@ -70,6 +85,7 @@ function App() {
     </BrowserRouter>
     </ToastProvider>
   </ThemeProvider>
+  </ErrorBoundary>
   );
 }
 

@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Customer = require("../models/Customer");
+const { requireRole } = require("../middleware/auth");
 
 // Add customer (with duplicate check by valid GSTIN or phone)
 router.post("/", async (req, res) => {
@@ -53,7 +54,7 @@ router.put("/:id", async (req, res) => {
 });
 
 // Delete customer
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   try {
     await Customer.findByIdAndDelete(req.params.id);
     res.json({ message: "Deleted" });

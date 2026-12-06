@@ -436,7 +436,6 @@ const Quotations = () => {
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 min-w-0">
           {/* Search Input with Icon */}
           <div className="relative flex-1 min-w-[200px] max-w-full sm:max-w-xs lg:max-w-sm">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" />
             <input
               type="text"
               placeholder="Search quote #, customer..."
@@ -462,22 +461,20 @@ const Quotations = () => {
               <button
                 type="button"
                 onClick={() => setPdfDocType('quotation')}
-                className={`h-7.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  pdfDocType === 'quotation'
+                className={`h-7.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${pdfDocType === 'quotation'
                     ? 'bg-[#FF7A18] text-white shadow-xs'
                     : 'text-[#94A3B8] [data-theme=light]:text-[#71717A] hover:text-[#F8FAFC] [data-theme=light]:hover:text-[#18181B]'
-                }`}
+                  }`}
               >
                 Quotation
               </button>
               <button
                 type="button"
                 onClick={() => setPdfDocType('proforma')}
-                className={`h-7.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                  pdfDocType === 'proforma'
+                className={`h-7.5 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${pdfDocType === 'proforma'
                     ? 'bg-[#FF7A18] text-white shadow-xs'
                     : 'text-[#94A3B8] [data-theme=light]:text-[#71717A] hover:text-[#F8FAFC] [data-theme=light]:hover:text-[#18181B]'
-                }`}
+                  }`}
               >
                 Proforma Invoice
               </button>

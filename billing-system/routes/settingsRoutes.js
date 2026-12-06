@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const BusinessSettings = require("../models/BusinessSettings");
+const { requireRole } = require("../middleware/auth");
 
 // GET /api/settings
 router.get("/", async (req, res) => {
@@ -16,8 +17,8 @@ router.get("/", async (req, res) => {
   }
 });
 
-// PATCH /api/settings
-router.patch("/", async (req, res) => {
+// PATCH /api/settings (admin only)
+router.patch("/", requireRole("admin"), async (req, res) => {
   try {
     const { defaultTheme } = req.body;
     let settings = await BusinessSettings.findOne();

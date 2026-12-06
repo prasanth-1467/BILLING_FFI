@@ -20,7 +20,8 @@ import {
     Sparkles,
     ChevronRight,
     Building2,
-    Compass
+    Compass,
+    Warehouse
 } from 'lucide-react';
 import NotificationBell from '../components/NotificationBell';
 import ThemeToggle from '../components/ThemeToggle';
@@ -111,7 +112,8 @@ const MainLayout = () => {
     const getPageMeta = () => {
         const pathMap = {
             '/dashboard': { title: 'Dashboard Overview', category: 'Executive CRM' },
-            '/products': { title: 'Product Inventory', category: 'Master Data' },
+            '/products': { title: 'Product Catalog', category: 'Operations' },
+            '/inventory': { title: 'Warehouse Inventory', category: 'Operations' },
             '/customers': { title: 'Customer Directory', category: 'Sales & CRM' },
             '/quotation': { title: 'Draft New Quotation', category: 'Sales Pipeline' },
             '/quotations': { title: 'Quotation Management', category: 'Sales Pipeline' },
@@ -261,7 +263,14 @@ const MainLayout = () => {
                     <SidebarItem
                         to="/products"
                         icon={Package}
-                        label="Products & Inventory"
+                        label="Product Catalog"
+                        exact={true}
+                        onClick={() => setIsMobileMenuOpen(false)}
+                    />
+                    <SidebarItem
+                        to="/inventory"
+                        icon={Warehouse}
+                        label="Warehouse Inventory"
                         exact={true}
                         onClick={() => setIsMobileMenuOpen(false)}
                     />

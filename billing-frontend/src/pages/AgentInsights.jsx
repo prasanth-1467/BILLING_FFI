@@ -69,8 +69,8 @@ const AgentInsights = () => {
                 if (qty > maxSales) { maxSales = qty; topProduct = name; }
             });
 
-            // --- 2. Low Stock Count ---
-            const lowStockProducts = products.filter(p => (p.stockQty || 0) <= (p.reorderLevel || 5));
+            // --- 2. Low Stock Count (tracked inventory only) ---
+            const lowStockProducts = products.filter(p => p.trackInventory && (p.stockQty || 0) <= (p.reorderLevel || 5));
 
             // --- 3. Monthly Revenue ---
             const currentMonthInvoices = invoices.filter(inv => inv.date && isSameMonth(new Date(inv.date), now));

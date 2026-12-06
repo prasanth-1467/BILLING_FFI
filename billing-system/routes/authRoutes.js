@@ -4,14 +4,18 @@ const router = express.Router();
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+const { getJwtSecret, createLoginRateLimiter } = require("../middleware/auth");
 
-router.post("/test", (req, res) => {
-  res.json({ ok: true });
-});
+const loginLimiter = createLoginRateLimiter({ windowMs: 15 * 60 * 1000, maxAttempts: 20 });
 
-// REGISTER (run only once to create admin)
+// REGISTER (bootstrap only: allowed only when zero users exist)
 router.post("/register", async (req, res) => {
   try {
+    const userCount = await User.countDocuments();
+    if (userCount > 0) {
+      return res.status(403).json({ error: "Public registration is disabled. Ask an admin to create your account." });
+    }
+
     const { username, password } = req.body;
 
     const existingUser = await User.findOne({ username });
@@ -35,7 +39,7 @@ router.post("/register", async (req, res) => {
 });
 
 // LOGIN
-router.post("/login", async (req, res) => {
+router.post("/login", loginLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
 
@@ -55,7 +59,7 @@ router.post("/login", async (req, res) => {
 
     const token = jwt.sign(
       { userId: user._id, role: user.role },
-      process.env.JWT_SECRET || "secretkey",
+      getJwtSecret(),
       { expiresIn: "1d" }
     );
 
@@ -82,7 +86,7 @@ router.get("/me", async (req, res) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    const decoded = jwt.verify(token, getJwtSecret());
     const user = await User.findById(decoded.userId).select("-password");
 
     if (!user) {
@@ -103,7 +107,7 @@ router.put("/update-profile", async (req, res) => {
   try {
     let decoded;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+      decoded = jwt.verify(token, getJwtSecret());
     } catch (tokenErr) {
       return res.status(401).json({ error: "Session expired. Please log in again." });
     }
@@ -148,7 +152,7 @@ router.post("/verify-password", async (req, res) => {
   if (!token) return res.status(401).json({ error: "No token provided" });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    const decoded = jwt.verify(token, getJwtSecret());
     const { password } = req.body;
     if (!password) return res.status(400).json({ error: "Password is required" });
 
@@ -172,7 +176,7 @@ router.get("/users", async (req, res) => {
   if (!token) return res.status(401).json({ error: "No token provided" });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    const decoded = jwt.verify(token, getJwtSecret());
     const caller = await User.findById(decoded.userId);
     if (!caller || caller.role !== "admin") {
       return res.status(403).json({ error: "Access denied. Admin privileges required." });
@@ -191,7 +195,7 @@ router.post("/users", async (req, res) => {
   if (!token) return res.status(401).json({ error: "No token provided" });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    const decoded = jwt.verify(token, getJwtSecret());
     const caller = await User.findById(decoded.userId);
     if (!caller || caller.role !== "admin") {
       return res.status(403).json({ error: "Access denied. Admin privileges required." });
@@ -237,7 +241,7 @@ router.patch("/users/:id/status", async (req, res) => {
   if (!token) return res.status(401).json({ error: "No token provided" });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    const decoded = jwt.verify(token, getJwtSecret());
     const caller = await User.findById(decoded.userId);
     if (!caller || caller.role !== "admin") {
       return res.status(403).json({ error: "Access denied. Admin privileges required." });
@@ -261,7 +265,7 @@ router.delete("/users/:id", async (req, res) => {
   if (!token) return res.status(401).json({ error: "No token provided" });
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    const decoded = jwt.verify(token, getJwtSecret());
     const caller = await User.findById(decoded.userId);
     if (!caller || caller.role !== "admin") {
       return res.status(403).json({ error: "Access denied. Admin privileges required." });

@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Quotation = require("../models/Quotation");
+const { requireRole } = require("../middleware/auth");
 const { generatePDF } = require("../utils/pdfGenerator");
 const { sendEmailWithAttachment } = require("../utils/emailService");
 const Product = require("../models/Product");
@@ -332,7 +333,7 @@ router.get("/:id/pdf", async (req, res) => {
 });
 
 // DELETE /api/quotations/:id
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   try {
     const { id } = req.params;
     const quote = await Quotation.findOne({ $or: [{ _id: id }, { id: id }] });

@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Supplier = require("../models/Supplier");
+const { requireRole } = require("../middleware/auth");
 
 // CREATE
 router.post("/", async (req, res) => {
@@ -30,7 +31,7 @@ router.get("/", async (req, res) => {
 });
 
 // DELETE
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   try {
     await Supplier.findByIdAndDelete(req.params.id);
     res.json({ message: "Supplier deleted successfully" });
