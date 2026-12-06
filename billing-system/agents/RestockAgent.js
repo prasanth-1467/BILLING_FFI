@@ -4,7 +4,7 @@ const Notification = require("../models/Notification");
 const RestockAgent = {
     checkAndNotify: async (product) => {
         try {
-            if (product.stockQty < 10) {
+            if (product.trackInventory && product.stockQty <= (product.reorderLevel || 5)) {
                 // Escape special characters in product name for regex
                 const escapedName = product.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 const existingNotification = await Notification.findOne({
@@ -30,8 +30,11 @@ const RestockAgent = {
 
     run: async () => {
         try {
-            // Find products with low stock (threshold: 10)
-            const lowStockProducts = await Product.find({ stockQty: { $lt: 10 } });
+            // Find tracked inventory products with low stock
+            const lowStockProducts = await Product.find({
+                trackInventory: true,
+                $expr: { $lte: ["$stockQty", { $ifNull: ["$reorderLevel", 5] }] }
+            });
 
             for (const product of lowStockProducts) {
                 await RestockAgent.checkAndNotify(product);

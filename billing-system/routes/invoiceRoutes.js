@@ -40,8 +40,8 @@ router.post("/", async (req, res) => {
       let dbProduct = null;
       if (item.productId) {
         dbProduct = await Product.findById(item.productId);
-        if (dbProduct) {
-          // Adjust stock quantity
+        if (dbProduct && dbProduct.trackInventory) {
+          // Adjust stock quantity only for tracked inventory items
           dbProduct.stockQty = (dbProduct.stockQty || 0) - item.qty;
           await dbProduct.save();
         }
@@ -208,7 +208,7 @@ router.put("/:id", async (req, res) => {
       for (let oldItem of existingInvoice.items) {
         if (oldItem.productId) {
           const oldProd = await Product.findById(oldItem.productId);
-          if (oldProd) {
+          if (oldProd && oldProd.trackInventory) {
             oldProd.stockQty = (oldProd.stockQty || 0) + Number(oldItem.qty || 0);
             await oldProd.save();
           }
@@ -220,7 +220,7 @@ router.put("/:id", async (req, res) => {
         let dbProduct = null;
         if (item.productId) {
           dbProduct = await Product.findById(item.productId);
-          if (dbProduct) {
+          if (dbProduct && dbProduct.trackInventory) {
             dbProduct.stockQty = (dbProduct.stockQty || 0) - Number(item.qty || 0);
             await dbProduct.save();
           }
@@ -442,12 +442,12 @@ router.post("/from-quotation/:quoteId", async (req, res) => {
     for (let item of quote.items) {
       console.log(`Checking product ${item.productId}`);
       const product = await Product.findById(item.productId);
-      if (product) {
+      if (product && product.trackInventory) {
         console.log(`Updating stock for ${product.name}. Old: ${product.stockQty}, Reduce by: ${item.qty}`);
         product.stockQty = (product.stockQty || 0) - item.qty;
         await product.save();
         console.log("Product saved.");
-      } else {
+      } else if (!product) {
         console.warn(`Product ${item.productId} not found during conversion!`);
       }
     }

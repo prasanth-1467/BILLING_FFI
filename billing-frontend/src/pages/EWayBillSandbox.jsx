@@ -11,27 +11,20 @@ const EWayBillSandbox = () => {
     const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
     const [copySuccess, setCopySuccess] = useState(false);
 
-    // Form State
-    const [formData, setFormData] = useState({
-        invoiceNumber: 'FFI/25-26/089',
+    const getEmptyFormData = () => ({
+        invoiceNumber: '',
         date: new Date().toISOString().substring(0, 10),
-        customerName: 'Green Agri Farms Ltd',
-        customerGSTIN: '33ABCDE1234F1Z5',
+        customerName: '',
+        customerGSTIN: '',
         customerState: 'Tamil Nadu',
-        vehicleNo: 'TN38AB1234',
-        toPincode: 641001,
-        toPlace: 'Coimbatore',
-        items: [
-            {
-                name: '2" Automatic Backwash Filter',
-                hsn: '8424',
-                qty: 10,
-                rate: 4500,
-                gstRate: 18,
-                unit: 'NOS'
-            }
-        ]
+        vehicleNo: '',
+        toPincode: '',
+        toPlace: '',
+        items: []
     });
+
+    // Form State
+    const [formData, setFormData] = useState(getEmptyFormData);
 
     useEffect(() => {
         const fetchInvoices = async () => {
@@ -50,7 +43,10 @@ const EWayBillSandbox = () => {
     const handleSelectInvoice = (e) => {
         const id = e.target.value;
         setSelectedInvoiceId(id);
-        if (!id) return;
+        if (!id) {
+            setFormData(getEmptyFormData());
+            return;
+        }
 
         const inv = invoices.find(i => (i._id || i.id) === id);
         if (!inv) return;
@@ -61,9 +57,9 @@ const EWayBillSandbox = () => {
             customerName: inv.customerName || inv.customerId?.name || 'Customer',
             customerGSTIN: inv.customerGSTIN || inv.customerId?.gstNumber || 'URP',
             customerState: inv.customerState || inv.customerId?.state || 'Tamil Nadu',
-            vehicleNo: prev.vehicleNo || 'TN38AB1234',
-            toPincode: Number(prev.toPincode) || 641001,
-            toPlace: prev.toPlace || inv.customerState || 'Coimbatore',
+            vehicleNo: prev.vehicleNo || '',
+            toPincode: prev.toPincode || '',
+            toPlace: prev.toPlace || inv.customerState || '',
             items: (inv.items || []).map(item => ({
                 name: item.name || item.productId?.name || 'Product',
                 hsn: item.hsn || item.productId?.hsn || '8424',
@@ -84,7 +80,7 @@ const EWayBillSandbox = () => {
         try {
             const json = generateEWayBillJSON({
                 ...formData,
-                toPincode: Number(formData.toPincode) || 641001,
+                toPincode: formData.toPincode ? Number(formData.toPincode) : '',
                 transDistance: 0
             });
             return {
@@ -113,7 +109,7 @@ const EWayBillSandbox = () => {
         try {
             downloadEWayBillJSON({
                 ...formData,
-                toPincode: Number(formData.toPincode) || 641001,
+                toPincode: formData.toPincode ? Number(formData.toPincode) : '',
                 transDistance: 0
             });
         } catch (err) {

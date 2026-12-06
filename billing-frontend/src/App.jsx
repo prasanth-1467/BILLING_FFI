@@ -5,6 +5,7 @@ import MainLayout from './layout/MainLayout';
 import LandingPage from './pages/LandingPage';
 import Dashboard from './pages/Dashboard';
 import Products from './pages/Products';
+import Inventory from './pages/Inventory';
 import Customers from './pages/Customers';
 import Quotation from './pages/Quotation';
 import Quotations from './pages/Quotations';
@@ -47,6 +48,7 @@ function App() {
           <Route element={<MainLayout />}>
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="products" element={<Products />} />
+            <Route path="inventory" element={<Inventory />} />
             <Route path="customers" element={<Customers />} />
             <Route path="quotation" element={<Quotation />} />
             <Route path="quotations" element={<Quotations />} />

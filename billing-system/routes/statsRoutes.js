@@ -55,8 +55,11 @@ router.get("/", async (req, res) => {
             // 3. Total Customers
             Customer.countDocuments(),
 
-            // 4. Low Stock Products
-            Product.countDocuments({ stockQty: { $lt: 10 } }),
+            // 4. Low Stock Products (only tracked warehouse inventory items)
+            Product.countDocuments({
+                trackInventory: true,
+                $expr: { $lte: ["$stockQty", { $ifNull: ["$reorderLevel", 5] }] }
+            }),
 
             // 5. Monthly Sales (Last 6 months)
             Invoice.aggregate([

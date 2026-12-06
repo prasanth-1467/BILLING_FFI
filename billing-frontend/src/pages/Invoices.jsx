@@ -9,6 +9,8 @@ import TableSkeleton from '../components/common/TableSkeleton';
 import EmptyState from '../components/common/EmptyState';
 import StatusBadge from '../components/common/StatusBadge';
 import DocumentOptionsModal from '../components/common/DocumentOptionsModal';
+import ExportInvoicesModal from '../components/common/ExportInvoicesModal';
+import { EXPORT_HEADERS, serializeExportRows, downloadExcelFile } from '../utils/invoiceExport';
 import { useToast } from '../context/ToastContext';
 
 const Invoices = () => {
@@ -24,6 +26,7 @@ const Invoices = () => {
     const [includeShippingAddress, setIncludeShippingAddress] = useState(true);
     const [selectedTheme, setSelectedTheme] = useState('indigo');
     const [copyType, setCopyType] = useState('none');
+    const [showExportModal, setShowExportModal] = useState(false);
 
     // Document Options Modal State
     const [docOptionsModal, setDocOptionsModal] = useState({
@@ -451,133 +454,34 @@ const Invoices = () => {
         }
     };
 
-    const handleExportToExcel = () => {
-        if (filteredInvoices.length === 0) {
+    const handleExportDownload = async (rows, filename) => {
+        if (!rows || rows.length === 0) {
+            alert("No invoices to export!");
+            return;
+        }
+        try {
+            await downloadExcelFile(rows, filename);
+            setShowExportModal(false);
+            showToast({
+                title: 'Excel Exported',
+                description: `${rows.length} GST rows exported to ${filename}.`,
+                type: 'invoice'
+            });
+        } catch (err) {
+            console.error('Excel export failed:', err);
+            alert('Failed to generate Excel file: ' + err.message);
+        }
+    };
+
+    const handleExportPreview = (rows, filename) => {
+        if (!rows || rows.length === 0) {
             alert("No invoices to export!");
             return;
         }
 
-        // 1. Headers matching user request & screenshot with tax rate slabs
-        const headers = [
-            "Invoice Date",
-            "Invoice Number",
-            "Customer Billing Name",
-            "Customer Billing GSTIN",
-            "State Place of Supply",
-            "Taxable Amount",
-            "CGST 2.5%",
-            "SGST 2.5%",
-            "CGST 9%",
-            "SGST 9%",
-            "IGST 5%",
-            "IGST 18%",
-            "Other CGST",
-            "Other SGST",
-            "Other IGST",
-            "Total Amount"
-        ];
-
-        // 2. Map row data
-        const rows = filteredInvoices.map(inv => {
-            const formattedDate = inv.date ? format(new Date(inv.date), 'dd-MM-yyyy') : '';
-
-            // Extract state code from GSTIN or state mapping
-            let stateSupply = "-";
-            const gst = inv.customerId?.gstNumber || "";
-            if (gst.length >= 2 && !isNaN(gst.substring(0, 2))) {
-                stateSupply = gst.substring(0, 2);
-            } else {
-                const rawState = (inv.customerId?.state || "").toLowerCase().replace(/\s+/g, "");
-                if (rawState === "tamilnadu" || rawState === "tn") {
-                    stateSupply = "33";
-                } else {
-                    stateSupply = inv.customerId?.state || "-";
-                }
-            }
-
-            // Determine if Tamil Nadu (Intra-state)
-            const isIntraState = stateSupply === "33";
-
-            // Initialize tax rates variables
-            let cgst2_5 = 0;
-            let sgst2_5 = 0;
-            let cgst9 = 0;
-            let sgst9 = 0;
-            let igst5 = 0;
-            let igst18 = 0;
-            let otherCgst = 0;
-            let otherSgst = 0;
-            let otherIgst = 0;
-
-            const items = inv.items || [];
-            const discountPercent = inv.discountPercent || 0;
-
-            items.forEach(item => {
-                const qty = item.qty || 0;
-                const rate = item.rate || 0;
-                const itemAmount = qty * rate;
-                const itemTaxable = itemAmount - (itemAmount * discountPercent / 100);
-                const gstRate = item.gstRate || 0;
-                const taxAmount = (itemTaxable * gstRate) / 100;
-
-                if (isIntraState) {
-                    const halfTax = taxAmount / 2;
-                    if (gstRate === 5) {
-                        cgst2_5 += halfTax;
-                        sgst2_5 += halfTax;
-                    } else if (gstRate === 18) {
-                        cgst9 += halfTax;
-                        sgst9 += halfTax;
-                    } else {
-                        otherCgst += halfTax;
-                        otherSgst += halfTax;
-                    }
-                } else {
-                    if (gstRate === 5) {
-                        igst5 += taxAmount;
-                    } else if (gstRate === 18) {
-                        igst18 += taxAmount;
-                    } else {
-                        otherIgst += taxAmount;
-                    }
-                }
-            });
-
-            const customerGSTIN = gst || "URD";
-            const taxable = inv.taxableAmount || 0;
-            const total = inv.totalAmount || 0;
-
-            return [
-                formattedDate,
-                inv.invoiceNumber,
-                inv.customerName || "-",
-                customerGSTIN,
-                stateSupply,
-                taxable.toFixed(2),
-                cgst2_5 > 0 ? cgst2_5.toFixed(2) : "0.00",
-                sgst2_5 > 0 ? sgst2_5.toFixed(2) : "0.00",
-                cgst9 > 0 ? cgst9.toFixed(2) : "0.00",
-                sgst9 > 0 ? sgst9.toFixed(2) : "0.00",
-                igst5 > 0 ? igst5.toFixed(2) : "0.00",
-                igst18 > 0 ? igst18.toFixed(2) : "0.00",
-                otherCgst > 0 ? otherCgst.toFixed(2) : "0.00",
-                otherSgst > 0 ? otherSgst.toFixed(2) : "0.00",
-                otherIgst > 0 ? otherIgst.toFixed(2) : "0.00",
-                total.toFixed(2)
-            ];
-        });
-
-        // 3. Generate CSV content
-        const csvContent = [
-            headers.join(","),
-            ...rows.map(row => row.map(val => `"${String(val).replace(/"/g, '""')}"`).join(","))
-        ].join("\n");
-
-        // 4. Generate TSV content (for clipboard copy)
-        const tsvContent = [
-            headers.join("\t"),
-            ...rows.map(row => row.join("\t"))
-        ].join("\n");
+        const headers = EXPORT_HEADERS;
+        const { csvContent, tsvContent } = serializeExportRows(rows);
+        setShowExportModal(false);
 
         // 5. Open dynamic preview tab
         const previewWindow = window.open("", "_blank");
@@ -588,19 +492,40 @@ const Invoices = () => {
 
         // Build HTML for a gorgeous preview and copy tool
         const tableHeadersHTML = headers.map(h => `<th style="padding: 12px 16px; font-weight: 600; text-align: left; border-bottom: 2px solid #e2e8f0; font-size: 13px; text-transform: uppercase; color: #4a5568; letter-spacing: 0.5px;">${h}</th>`).join("");
+        let invoiceGroupIndex = -1;
+        let lastInvoiceNumber = null;
         const tableRowsHTML = rows.map(row => {
+            const invNum = row[1];
+            const isContinuation = invNum === lastInvoiceNumber;
+            if (!isContinuation) {
+                invoiceGroupIndex += 1;
+                lastInvoiceNumber = invNum;
+            }
+            const groupBg = invoiceGroupIndex % 2 === 1 ? "#f8fafc" : "#ffffff";
+
             const cells = row.map((val, idx) => {
-                let cellStyle = "padding: 12px 16px; border-bottom: 1px solid #edf2f7; font-size: 14px; color: #2d3748;";
-                // Color formatting for numbers
-                if (idx >= 5) {
+                let cellStyle = "padding: 10px 14px; border-bottom: 1px solid #edf2f7; font-size: 13px; color: #2d3748;";
+                let displayVal = val;
+
+                if (isContinuation && idx <= 4) {
+                    cellStyle += " color: #a0aec0;";
+                    if (idx === 1) displayVal = `↳ ${val}`;
+                } else if (idx === 1) {
+                    cellStyle += " font-weight: 700; color: #3182ce;";
+                }
+
+                if (idx === 5) {
+                    cellStyle += " font-weight: 700; text-align: center;";
+                    displayVal = `<span style="background:#edf2f7;color:#2d3748;padding:2px 8px;border-radius:999px;font-size:12px;">${val}</span>`;
+                } else if (idx >= 6) {
                     cellStyle += " font-family: monospace; font-weight: 500; text-align: right;";
+                    if (idx === 17 && val) {
+                        cellStyle += " font-weight: 700; color: #1a202c;";
+                    }
                 }
-                if (idx === 1) {
-                    cellStyle += " font-weight: 600; color: #3182ce;";
-                }
-                return `<td style="${cellStyle}">${val}</td>`;
+                return `<td style="${cellStyle}">${displayVal}</td>`;
             }).join("");
-            return `<tr style="transition: background-color 0.2s;" onmouseover="this.style.backgroundColor='#f7fafc'" onmouseout="this.style.backgroundColor='transparent'">${cells}</tr>`;
+            return `<tr style="background-color: ${groupBg}; transition: background-color 0.2s;" onmouseover="this.style.backgroundColor='#edf2f7'" onmouseout="this.style.backgroundColor='${groupBg}'">${cells}</tr>`;
         }).join("");
 
         previewWindow.document.write(`
@@ -760,7 +685,7 @@ const Invoices = () => {
         <div class="header">
             <div>
                 <h1>Invoices Export Assistant</h1>
-                <div class="subtitle">Fine Flow Irrigation • ${rows.length} Invoices Found</div>
+                <div class="subtitle">Fine Flow Irrigation • ${rows.length} Export Rows</div>
             </div>
             <div class="button-group">
                 <button id="copyBtn" class="btn btn-sheets">
@@ -835,7 +760,7 @@ const Invoices = () => {
             
             const link = document.createElement("a");
             link.href = dataUri;
-            link.download = "Invoices_Export_" + new Date().toISOString().split('T')[0] + ".csv";
+            link.download = "${filename || 'Invoices_Export.csv'}";
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -1042,7 +967,6 @@ const Invoices = () => {
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 min-w-0">
                     {/* Search Input with Icon */}
                     <div className="relative flex-1 min-w-[200px] max-w-full sm:max-w-xs lg:max-w-sm">
-                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" />
                         <input
                             type="text"
                             placeholder="Search invoice #, customer..."
@@ -1102,7 +1026,7 @@ const Invoices = () => {
                 {/* RIGHT ACTIONS: Export Excel + Create Direct Invoice */}
                 <div className="flex items-center gap-2 justify-end shrink-0">
                     <button
-                        onClick={handleExportToExcel}
+                        onClick={() => setShowExportModal(true)}
                         className="flex-1 sm:flex-initial h-9 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-bold text-[#22C55E] bg-[#22C55E]/15 border border-[#22C55E]/30 rounded-xl hover:bg-[#22C55E]/25 transition-all cursor-pointer whitespace-nowrap active:scale-[0.98]"
                         title="Export Invoices to Excel Sheet"
                     >
@@ -1301,16 +1225,16 @@ const Invoices = () => {
 
                                                     {activeDropdown === invoice.id && (
                                                         <div className="absolute right-0 mt-1 w-48 bg-[#111726] border border-[#1F2B45] rounded-xl shadow-2xl z-50 py-1.5 text-xs text-left">
-                                                            <button 
-                                                                onClick={() => { handleOpenEmailCustomerModal(invoice); setActiveDropdown(null); }} 
+                                                            <button
+                                                                onClick={() => { handleOpenEmailCustomerModal(invoice); setActiveDropdown(null); }}
                                                                 disabled={sendingEmailId === invoice.id}
                                                                 className="w-full text-left px-4 py-2 text-[#38BDF8] hover:bg-[#38BDF8]/15 flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
                                                             >
                                                                 {sendingEmailId === invoice.id ? <Loader size={14} className="animate-spin text-[#38BDF8]" /> : <Mail size={14} className="text-[#38BDF8]" />}
                                                                 <span>Email to Customer</span>
                                                             </button>
-                                                            <button 
-                                                                onClick={() => { handleEmailToMe(invoice); setActiveDropdown(null); }} 
+                                                            <button
+                                                                onClick={() => { handleEmailToMe(invoice); setActiveDropdown(null); }}
                                                                 disabled={sendingEmailId === invoice.id}
                                                                 className="w-full text-left px-4 py-2 text-[#FF7A18] hover:bg-[#FF7A18]/15 flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
                                                             >
@@ -1567,6 +1491,16 @@ const Invoices = () => {
                 documentNumber={docOptionsModal.invoice ? `Invoice #${docOptionsModal.invoice.invoiceNumber}` : ''}
                 onConfirm={handleConfirmDocOptions}
                 loading={modalActionLoading}
+            />
+
+            {/* Export Invoices Filter & GST Slab Modal */}
+            <ExportInvoicesModal
+                isOpen={showExportModal}
+                onClose={() => setShowExportModal(false)}
+                invoices={normalized}
+                searchTerm={searchTerm}
+                onExportDownload={handleExportDownload}
+                onExportPreview={handleExportPreview}
             />
         </div>
     );

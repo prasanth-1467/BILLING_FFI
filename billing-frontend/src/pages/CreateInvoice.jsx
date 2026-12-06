@@ -13,7 +13,10 @@ import {
     Tag,
     BookOpen,
     Check,
-    Receipt
+    Receipt,
+    GripVertical,
+    ArrowUp,
+    ArrowDown
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useToast } from '../context/ToastContext';
@@ -475,6 +478,19 @@ const CreateInvoice = () => {
     };
 
     // Table cell edits
+    const [draggedItemIdx, setDraggedItemIdx] = useState(null);
+    const [dragOverItemIdx, setDragOverItemIdx] = useState(null);
+
+    const moveItem = (fromIndex, toIndex) => {
+        if (toIndex < 0 || toIndex >= items.length || fromIndex === toIndex) return;
+        setItems((prev) => {
+            const updated = [...prev];
+            const [moved] = updated.splice(fromIndex, 1);
+            updated.splice(toIndex, 0, moved);
+            return updated;
+        });
+    };
+
     const handleUpdateItemCell = (index, field, value) => {
         const updated = [...items];
         if (field === 'quantity') {
@@ -1333,6 +1349,7 @@ const CreateInvoice = () => {
                         <table className="w-full text-left border-collapse">
                             <thead>
                                 <tr className="bg-[#172033] border-b border-[#1F2B45] text-[11px] uppercase tracking-wider text-[#94A3B8] font-bold">
+                                    <th className="p-3 w-14">#</th>
                                     <th className="p-3">Item Name</th>
                                     <th className="p-3">HSN</th>
                                     <th className="p-3">Qty</th>
@@ -1347,7 +1364,36 @@ const CreateInvoice = () => {
                                 {items.map((item, idx) => {
                                     const amount = item.rate * item.quantity;
                                     return (
-                                        <tr key={idx} className="table-record-row hover:bg-[#FFF0E5] dark:hover:bg-[#172033]/50 transition-colors">
+                                        <tr
+                                            key={idx}
+                                            draggable
+                                            onDragStart={() => setDraggedItemIdx(idx)}
+                                            onDragOver={(e) => {
+                                                e.preventDefault();
+                                                if (dragOverItemIdx !== idx) setDragOverItemIdx(idx);
+                                            }}
+                                            onDrop={(e) => {
+                                                e.preventDefault();
+                                                if (draggedItemIdx !== null) moveItem(draggedItemIdx, idx);
+                                                setDraggedItemIdx(null);
+                                                setDragOverItemIdx(null);
+                                            }}
+                                            onDragEnd={() => {
+                                                setDraggedItemIdx(null);
+                                                setDragOverItemIdx(null);
+                                            }}
+                                            className={`table-record-row hover:bg-[#FFF0E5] dark:hover:bg-[#172033]/50 transition-colors ${
+                                                dragOverItemIdx === idx && draggedItemIdx !== idx
+                                                    ? 'border-t-2 border-t-[#FF7A18] bg-[#FF7A18]/10'
+                                                    : ''
+                                            } ${draggedItemIdx === idx ? 'opacity-50' : ''}`}
+                                        >
+                                            <td className="p-3 text-[#64748B] cursor-grab active:cursor-grabbing select-none" title="Drag to reorder">
+                                                <div className="flex items-center gap-1.5">
+                                                    <GripVertical size={13} className="text-[#64748B]" />
+                                                    <span className="font-mono text-xs font-bold text-[#94A3B8]">{idx + 1}</span>
+                                                </div>
+                                            </td>
                                             <td className="p-3">
                                                 <div className="font-bold text-[#F8FAFC]">{item.name}</div>
                                                 <div className="flex items-center gap-2 mt-0.5">
@@ -1404,13 +1450,34 @@ const CreateInvoice = () => {
                                                 ₹{amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                             </td>
                                             <td className="p-3 text-right">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleRemoveItem(idx)}
-                                                    className="p-1 text-rose-500 hover:bg-rose-50 rounded transition-colors"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
+                                                <div className="flex items-center justify-end gap-1">
+                                                    <button
+                                                        type="button"
+                                                        disabled={idx === 0}
+                                                        onClick={() => moveItem(idx, idx - 1)}
+                                                        className="p-1 text-[#94A3B8] hover:text-[#FF7A18] hover:bg-[#172033] rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                        title="Move Up"
+                                                    >
+                                                        <ArrowUp size={14} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={idx === items.length - 1}
+                                                        onClick={() => moveItem(idx, idx + 1)}
+                                                        className="p-1 text-[#94A3B8] hover:text-[#FF7A18] hover:bg-[#172033] rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                        title="Move Down"
+                                                    >
+                                                        <ArrowDown size={14} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRemoveItem(idx)}
+                                                        className="p-1 text-rose-500 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                                                        title="Remove Item"
+                                                    >
+                                                        <Trash2 size={15} />
+                                                    </button>
+                                                </div>
                                             </td>
                                         </tr>
                                     );

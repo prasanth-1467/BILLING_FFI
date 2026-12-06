@@ -21,9 +21,15 @@ import {
   Check,
   X,
   Layers,
-  ArrowRight
+  ArrowRight,
+  Warehouse,
+  Factory,
+  Clock,
+  Image as ImageIcon,
+  Upload
 } from 'lucide-react';
 import usePersistentState from '../hooks/usePersistentState';
+import { uploadProductImage, getOptimizedImageUrl } from '../utils/cloudinaryUpload';
 
 const DEFAULT_CATEGORIES = [
   { name: 'Drip', startCode: 1001 },
@@ -51,12 +57,13 @@ const Products = () => {
   // Search & Filters
   const [searchTerm, setSearchTerm] = usePersistentState('products.searchTerm', '');
   const [categoryFilter, setCategoryFilter] = usePersistentState('products.categoryFilter', 'All');
-  const [stockFilter, setStockFilter] = usePersistentState('products.stockFilter', 'All');
+  const [sourcingFilter, setSourcingFilter] = usePersistentState('products.sourcingFilter', 'All');
 
   // Form & Selection State
   const [showForm, setShowForm] = usePersistentState('products.showForm', false);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
 
   // Modals State
@@ -76,8 +83,11 @@ const Products = () => {
     gstRate: '18',
     purchasePrice: '',
     sellingPrice: '',
-    stockQty: '',
-    reorderLevel: 5
+    sourcingType: 'procured_on_order',
+    trackInventory: false,
+    stockQty: '0',
+    reorderLevel: 5,
+    imageUrl: ''
   });
 
   useEffect(() => {
@@ -143,8 +153,11 @@ const Products = () => {
       gstRate: '18',
       purchasePrice: '',
       sellingPrice: '',
+      sourcingType: 'procured_on_order',
+      trackInventory: false,
       stockQty: '0',
-      reorderLevel: 5
+      reorderLevel: 5,
+      imageUrl: ''
     });
     setEditingId(null);
     setShowForm(true);
@@ -195,8 +208,11 @@ const Products = () => {
         gstRate: Number(form.gstRate) || 0,
         purchasePrice: Number(form.purchasePrice) || 0,
         sellingPrice: Number(form.sellingPrice) || 0,
-        stockQty: Number(form.stockQty) || 0,
-        reorderLevel: Number(form.reorderLevel) || 5
+        sourcingType: form.sourcingType || 'procured_on_order',
+        trackInventory: Boolean(form.trackInventory),
+        stockQty: form.trackInventory ? (Number(form.stockQty) || 0) : 0,
+        reorderLevel: Number(form.reorderLevel) || 5,
+        imageUrl: form.imageUrl || ''
       };
 
       if (editingId) {
@@ -205,8 +221,8 @@ const Products = () => {
         await api.post('/products', payload);
       }
 
-      if (payload.stockQty <= payload.reorderLevel) {
-        alert(`⚠️ Alert: Product "${payload.name}" is low or out of stock (${payload.stockQty} remaining).`);
+      if (payload.trackInventory && payload.stockQty <= payload.reorderLevel) {
+        alert(`⚠️ Alert: Tracked item "${payload.name}" is low or out of stock (${payload.stockQty} remaining).`);
       }
 
       setShowForm(false);
@@ -230,11 +246,47 @@ const Products = () => {
       gstRate: product.gstRate || '',
       purchasePrice: product.purchasePrice || '',
       sellingPrice: product.sellingPrice || '',
-      stockQty: product.stockQty || '',
-      reorderLevel: product.reorderLevel || 5
+      sourcingType: product.sourcingType || 'procured_on_order',
+      trackInventory: Boolean(product.trackInventory),
+      stockQty: product.stockQty ?? 0,
+      reorderLevel: product.reorderLevel || 5,
+      imageUrl: product.imageUrl || ''
     });
     setEditingId(product._id);
     setShowForm(true);
+  };
+
+  const handleProductImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingImage(true);
+    try {
+      const url = await uploadProductImage(file);
+      setForm((prev) => ({ ...prev, imageUrl: url }));
+    } catch (err) {
+      console.error('Image upload failed:', err);
+      alert(err.message || 'Failed to upload image');
+    } finally {
+      setUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleTrackInInventory = async (product) => {
+    try {
+      await api.put(`/products/${product._id}`, {
+        trackInventory: true,
+        sourcingType: product.sourcingType === 'in_house' ? 'in_house' : 'in_house'
+      });
+      setProducts((prev) =>
+        prev.map((p) =>
+          p._id === product._id ? { ...p, trackInventory: true, sourcingType: 'in_house' } : p
+        )
+      );
+    } catch (error) {
+      console.error('Failed to enable inventory tracking', error);
+      alert('Failed to add product to Warehouse Inventory: ' + (error.response?.data?.error || error.message));
+    }
   };
 
   const handleDelete = async (id) => {
@@ -271,6 +323,28 @@ const Products = () => {
     } catch (error) {
       console.error('Bulk category update failed', error);
       alert('Failed to update category for selected products.');
+    }
+  };
+
+  // Execute Bulk Sourcing / Inventory Tracking Update
+  const handleBulkSourcing = async (action) => {
+    const label =
+      action === 'track_inventory'
+        ? 'Track in Warehouse Inventory (In-House)'
+        : 'Set as Procured On-Order';
+    if (!window.confirm(`${label} for ${selectedIds.length} selected product(s)?`)) {
+      return;
+    }
+    try {
+      await api.post('/products/bulk-action', {
+        action,
+        productIds: selectedIds
+      });
+      setSelectedIds([]);
+      fetchProducts();
+    } catch (error) {
+      console.error('Bulk sourcing update failed', error);
+      alert('Failed to update selected products: ' + (error.response?.data?.error || error.message));
     }
   };
 
@@ -360,29 +434,23 @@ const Products = () => {
     const matchesCategory =
       categoryFilter === 'All' || (p.category || '').toLowerCase() === categoryFilter.toLowerCase();
 
-    const isOutOfStock = p.stockQty <= 0;
-    const isLowStock = p.stockQty > 0 && p.stockQty <= (p.reorderLevel || 5);
-    const isInStock = p.stockQty > (p.reorderLevel || 5);
+    const pSourcing = p.sourcingType || 'procured_on_order';
+    let matchesSourcing = true;
+    if (sourcingFilter === 'in_house') matchesSourcing = pSourcing === 'in_house';
+    else if (sourcingFilter === 'procured_on_order') matchesSourcing = pSourcing !== 'in_house';
 
-    let matchesStock = true;
-    if (stockFilter === 'Out of Stock') matchesStock = isOutOfStock;
-    else if (stockFilter === 'Low Stock') matchesStock = isLowStock;
-    else if (stockFilter === 'In Stock') matchesStock = isInStock;
-
-    return matchesSearch && matchesCategory && matchesStock;
+    return matchesSearch && matchesCategory && matchesSourcing;
   });
 
-  const outOfStockCount = products.filter((p) => p.stockQty <= 0).length;
-  const lowStockCount = products.filter(
-    (p) => p.stockQty > 0 && p.stockQty <= (p.reorderLevel || 5)
-  ).length;
+  const inHouseCount = products.filter((p) => p.sourcingType === 'in_house').length;
+  const onOrderCount = products.filter((p) => p.sourcingType !== 'in_house').length;
 
   if (loading) {
     return (
       <div className="space-y-6 animate-fadeIn">
         <PageHeader
-          title="Product Catalogue and Inventory"
-          subtitle="Master catalog of irrigation fittings, pipes, accessories, and stock balances"
+          title="Product Catalog"
+          subtitle="Master catalog of irrigation fittings, pipes, and assemblies for Quotations & Invoices"
         />
         <TableSkeleton rows={6} cols={6} />
       </div>
@@ -396,10 +464,10 @@ const Products = () => {
         <div>
           <h1 className="text-2xl font-black text-[#F8FAFC] tracking-tight flex items-center gap-2.5">
             <Package className="text-[#FF7A18]" size={28} />
-            Product Catalogue
+            Product Catalog
           </h1>
           <p className="text-xs text-[#94A3B8] font-medium mt-0.5">
-            Fine Flow Irrigation inventory master list & category manager
+            Master product list & pricing for Quotations, Tax Invoices, and Purchase Orders
           </p>
         </div>
 
@@ -417,11 +485,11 @@ const Products = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div
           onClick={() => {
-            setStockFilter('All');
+            setSourcingFilter('All');
             setCategoryFilter('All');
           }}
           className={`bg-[#111726] p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/40 cursor-pointer flex items-center gap-4 ${
-            stockFilter === 'All' && categoryFilter === 'All'
+            sourcingFilter === 'All' && categoryFilter === 'All'
               ? 'border-[#FF7A18] ring-2 ring-[#FF7A18]/30 shadow-md'
               : 'border-[#1F2B45]'
           }`}
@@ -430,41 +498,41 @@ const Products = () => {
             <Package size={24} />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">Total Products</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">Catalog Products</p>
             <h3 className="text-2xl font-black text-[#F8FAFC]">{products.length}</h3>
             <p className="text-[11px] text-[#FF7A18] font-bold mt-0.5">Click to view all</p>
           </div>
         </div>
 
         <div
-          onClick={() => setStockFilter('Low Stock')}
+          onClick={() => setSourcingFilter('in_house')}
           className={`bg-[#111726] p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/40 cursor-pointer flex items-center gap-4 ${
-            stockFilter === 'Low Stock' ? 'border-[#F59E0B] ring-2 ring-[#F59E0B]/30 shadow-md' : 'border-[#1F2B45]'
+            sourcingFilter === 'in_house' ? 'border-[#22C55E] ring-2 ring-[#22C55E]/30 shadow-md' : 'border-[#1F2B45]'
           }`}
         >
-          <div className="w-12 h-12 rounded-2xl bg-[#F59E0B]/10 border border-[#F59E0B]/20 flex items-center justify-center text-[#F59E0B]">
-            <AlertTriangle size={24} />
+          <div className="w-12 h-12 rounded-2xl bg-[#22C55E]/10 border border-[#22C55E]/20 flex items-center justify-center text-[#22C55E]">
+            <Factory size={24} />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">Low Stock Items</p>
-            <h3 className="text-2xl font-black text-[#F8FAFC]">{lowStockCount}</h3>
-            <p className="text-[11px] text-[#F59E0B] font-bold mt-0.5">Click to filter list</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">In-House Items</p>
+            <h3 className="text-2xl font-black text-[#F8FAFC]">{inHouseCount}</h3>
+            <p className="text-[11px] text-[#22C55E] font-bold mt-0.5">Click to filter list</p>
           </div>
         </div>
 
         <div
-          onClick={() => setStockFilter('Out of Stock')}
+          onClick={() => setSourcingFilter('procured_on_order')}
           className={`bg-[#111726] p-5 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/40 cursor-pointer flex items-center gap-4 ${
-            stockFilter === 'Out of Stock' ? 'border-[#EF4444] ring-2 ring-[#EF4444]/30 shadow-md' : 'border-[#1F2B45]'
+            sourcingFilter === 'procured_on_order' ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/30 shadow-md' : 'border-[#1F2B45]'
           }`}
         >
-          <div className="w-12 h-12 rounded-2xl bg-[#EF4444]/10 border border-[#EF4444]/20 flex items-center justify-center text-[#EF4444]">
-            <AlertCircle size={24} />
+          <div className="w-12 h-12 rounded-2xl bg-[#38BDF8]/10 border border-[#38BDF8]/20 flex items-center justify-center text-[#38BDF8]">
+            <Clock size={24} />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">Out of Stock</p>
-            <h3 className="text-2xl font-black text-[#F8FAFC]">{outOfStockCount}</h3>
-            <p className="text-[11px] text-[#EF4444] font-bold mt-0.5">Click to filter list</p>
+            <p className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">Procured On-Order</p>
+            <h3 className="text-2xl font-black text-[#F8FAFC]">{onOrderCount}</h3>
+            <p className="text-[11px] text-[#38BDF8] font-bold mt-0.5">Click to filter list</p>
           </div>
         </div>
       </div>
@@ -541,7 +609,6 @@ const Products = () => {
         <div className="flex flex-1 flex-col sm:flex-row gap-3 items-center w-full">
           {/* Search Box */}
           <div className="relative flex-1 min-w-0 w-full">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8]" size={16} />
             <input
               type="text"
               placeholder={`Search ${categoryFilter === 'All' ? 'all products' : categoryFilter} by name, code...`}
@@ -559,17 +626,16 @@ const Products = () => {
             )}
           </div>
 
-          {/* Stock Filter Dropdown */}
+          {/* Sourcing Filter Dropdown */}
           <div className="w-full sm:w-52 shrink-0">
             <select
               className="h-10 border border-[#1F2B45] rounded-xl text-xs font-semibold px-3 bg-[#0B0F19] cursor-pointer hover:bg-[#172033] text-[#F8FAFC] outline-none w-full focus:border-[#FF7A18]"
-              value={stockFilter}
-              onChange={(e) => setStockFilter(e.target.value)}
+              value={sourcingFilter}
+              onChange={(e) => setSourcingFilter(e.target.value)}
             >
-              <option value="All">All Stock Levels</option>
-              <option value="In Stock">In Stock Only</option>
-              <option value="Low Stock">Low Stock Alert</option>
-              <option value="Out of Stock">Out of Stock</option>
+              <option value="All">All Sourcing Types</option>
+              <option value="in_house">In-House Only</option>
+              <option value="procured_on_order">Procured On-Order</option>
             </select>
           </div>
         </div>
@@ -583,7 +649,21 @@ const Products = () => {
             <span className="font-bold text-sm text-[#F8FAFC]">{selectedIds.length} Products Selected</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => handleBulkSourcing('track_inventory')}
+              className="bg-[#22C55E]/15 hover:bg-[#22C55E]/25 text-[#22C55E] border border-[#22C55E]/40 px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <Warehouse size={14} /> Track in Warehouse
+            </button>
+
+            <button
+              onClick={() => handleBulkSourcing('procure_on_order')}
+              className="bg-[#38BDF8]/15 hover:bg-[#38BDF8]/25 text-[#38BDF8] border border-[#38BDF8]/40 px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <Clock size={14} /> Procure On-Order
+            </button>
+
             <button
               onClick={() => {
                 setTargetCategoryForAssign(categoriesList[0]?.name || 'Drip');
@@ -764,32 +844,124 @@ const Products = () => {
               />
             </div>
 
-            {/* Current Stock */}
+            {/* Sourcing Type */}
             <div>
               <label className="block text-xs font-bold text-[#94A3B8] uppercase tracking-wider mb-1">
-                Current Stock *
+                Sourcing Type
               </label>
-              <input
-                type="number"
-                required
-                value={form.stockQty}
-                onChange={(e) => setForm({ ...form, stockQty: e.target.value })}
-                className="w-full border border-[#1F2B45] rounded-xl px-3 py-2 text-sm font-bold bg-[#0B0F19] text-[#FF7A18] focus:border-[#FF7A18] outline-none"
-                placeholder="Quantity"
-              />
+              <select
+                value={form.sourcingType || 'procured_on_order'}
+                onChange={(e) => setForm({ ...form, sourcingType: e.target.value })}
+                className="w-full border border-[#1F2B45] rounded-xl px-3 py-2 text-sm font-medium bg-[#0B0F19] text-[#F8FAFC] focus:border-[#FF7A18] outline-none cursor-pointer"
+              >
+                <option value="procured_on_order">Procured On-Order</option>
+                <option value="in_house">In-House (Manufactured / Stocked)</option>
+              </select>
             </div>
 
-            {/* Reorder Level */}
-            <div>
-              <label className="block text-xs font-bold text-[#94A3B8] uppercase tracking-wider mb-1">
-                Reorder Level
+            {/* Optional Warehouse Inventory Toggle */}
+            <div className="flex items-end pb-1">
+              <label className="flex items-center gap-2.5 text-xs font-semibold text-[#F8FAFC] bg-[#0B0F19] border border-[#1F2B45] rounded-xl px-3.5 py-2.5 cursor-pointer w-full">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.trackInventory)}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      trackInventory: e.target.checked,
+                      sourcingType: e.target.checked ? 'in_house' : form.sourcingType
+                    })
+                  }
+                  className="w-4 h-4 rounded accent-[#FF7A18] cursor-pointer"
+                />
+                <span>Track in Warehouse Inventory</span>
               </label>
-              <input
-                type="number"
-                value={form.reorderLevel}
-                onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })}
-                className="w-full border border-[#1F2B45] rounded-xl px-3 py-2 text-sm font-medium bg-[#0B0F19] text-[#F8FAFC] focus:border-[#FF7A18] outline-none"
-              />
+            </div>
+
+            {form.trackInventory && (
+              <>
+                {/* Current Stock */}
+                <div>
+                  <label className="block text-xs font-bold text-[#94A3B8] uppercase tracking-wider mb-1">
+                    Opening Stock *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    value={form.stockQty}
+                    onChange={(e) => setForm({ ...form, stockQty: e.target.value })}
+                    className="w-full border border-[#1F2B45] rounded-xl px-3 py-2 text-sm font-bold bg-[#0B0F19] text-[#FF7A18] focus:border-[#FF7A18] outline-none"
+                    placeholder="Quantity"
+                  />
+                </div>
+
+                {/* Reorder Level */}
+                <div>
+                  <label className="block text-xs font-bold text-[#94A3B8] uppercase tracking-wider mb-1">
+                    Reorder Level
+                  </label>
+                  <input
+                    type="number"
+                    value={form.reorderLevel}
+                    onChange={(e) => setForm({ ...form, reorderLevel: e.target.value })}
+                    className="w-full border border-[#1F2B45] rounded-xl px-3 py-2 text-sm font-medium bg-[#0B0F19] text-[#F8FAFC] focus:border-[#FF7A18] outline-none"
+                  />
+                </div>
+              </>
+            )}
+
+            {/* Product Image Upload (Cloudinary) */}
+            <div className="md:col-span-3 pt-2">
+              <label className="block text-xs font-bold text-[#94A3B8] uppercase tracking-wider mb-1.5">
+                Product Image (Optional · Hosted on Cloudinary)
+              </label>
+              <div className="flex flex-wrap items-center gap-4 bg-[#0B0F19] border border-[#1F2B45] rounded-xl p-3">
+                {form.imageUrl ? (
+                  <img
+                    src={getOptimizedImageUrl(form.imageUrl, 160)}
+                    alt="Product preview"
+                    className="w-16 h-16 rounded-xl object-cover border border-[#1F2B45] shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-16 rounded-xl bg-[#111726] border border-dashed border-[#1F2B45] flex items-center justify-center text-[#64748B] shrink-0">
+                    <ImageIcon size={22} />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#172033] hover:bg-[#1F2B45] text-[#F8FAFC] border border-[#1F2B45] cursor-pointer transition-colors">
+                    {uploadingImage ? (
+                      <>
+                        <Loader size={14} className="animate-spin text-[#FF7A18]" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload size={14} className="text-[#FF7A18]" />
+                        <span>{form.imageUrl ? 'Change Image' : 'Upload Image'}</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleProductImageUpload}
+                      disabled={uploadingImage}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {form.imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, imageUrl: '' }))}
+                      className="px-3 py-2 rounded-xl text-xs font-bold text-[#EF4444] bg-[#EF4444]/10 hover:bg-[#EF4444]/20 border border-[#EF4444]/30 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                  <span className="text-[11px] text-[#64748B]">JPG, PNG, or WebP up to 5 MB</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -829,23 +1001,21 @@ const Products = () => {
                   />
                 </th>
                 <th className="p-4">Code</th>
-                <th className="p-4">Product Name & Category</th>
+                <th className="p-4 min-w-[240px]">Product Name & Category</th>
                 <th className="p-4">HSN</th>
                 <th className="p-4">Unit</th>
-                <th className="p-4">GST %</th>
-                <th className="p-4">Purchase (₹)</th>
-                <th className="p-4">Selling (₹)</th>
-                <th className="p-4">Stock</th>
-                <th className="p-4">Status</th>
+                <th className="p-4 min-w-[84px] text-center">GST %</th>
+                <th className="p-4 min-w-[136px] text-right">Purchase (₹)</th>
+                <th className="p-4 min-w-[136px] text-right">Selling (₹)</th>
+                <th className="p-4">Sourcing</th>
                 <th className="p-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1F2B45]">
               {filteredProducts.length > 0 ? (
                 filteredProducts.map((product) => {
-                  const outOfStock = product.stockQty <= 0;
-                  const lowStock = !outOfStock && product.stockQty <= (product.reorderLevel || 5);
                   const isChecked = selectedIds.includes(product._id);
+                  const isInHouse = product.sourcingType === 'in_house';
 
                   return (
                     <tr
@@ -871,13 +1041,24 @@ const Products = () => {
                       </td>
 
                       {/* Name & Category */}
-                      <td className="p-4">
-                        <div className="font-bold text-[#F8FAFC] text-sm">{product.name}</div>
-                        <div className="text-xs text-[#94A3B8] flex items-center gap-2 mt-0.5">
-                          <span className="inline-flex items-center gap-1 bg-[#FF7A18]/10 text-[#FF7A18] font-semibold px-2 py-0.5 rounded-md border border-[#FF7A18]/30 text-[11px]">
-                            <Tag size={10} />
-                            {product.category || 'Drip'}
-                          </span>
+                      <td className="p-4 min-w-[240px]">
+                        <div className="flex items-center gap-3">
+                          {product.imageUrl && (
+                            <img
+                              src={getOptimizedImageUrl(product.imageUrl, 96)}
+                              alt={product.name}
+                              className="w-10 h-10 rounded-xl object-cover border border-[#1F2B45] shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-bold text-[#F8FAFC] text-sm">{product.name}</div>
+                            <div className="text-xs text-[#94A3B8] flex items-center gap-2 mt-0.5">
+                              <span className="inline-flex items-center gap-1 bg-[#FF7A18]/10 text-[#FF7A18] font-semibold px-2 py-0.5 rounded-md border border-[#FF7A18]/30 text-[11px]">
+                                <Tag size={10} />
+                                {product.category || 'Drip'}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                       </td>
 
@@ -892,14 +1073,14 @@ const Products = () => {
                       </td>
 
                       {/* GST % */}
-                      <td className="p-4">
+                      <td className="p-4 min-w-[84px]">
                         <input
                           defaultValue={product.gstRate ?? 18}
                           onBlur={(e) =>
                             handleInlineEdit(product._id, 'gstRate', Number(e.target.value))
                           }
                           onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                          className="w-16 px-2 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] transition-all text-xs font-semibold outline-none"
+                          className="w-20 min-w-[72px] px-2 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] transition-all text-xs font-semibold text-center tabular-nums outline-none"
                           type="number"
                           step="0.01"
                         />
@@ -913,7 +1094,7 @@ const Products = () => {
                             handleInlineEdit(product._id, 'purchasePrice', Number(e.target.value))
                           }
                           onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                          className="w-24 px-2 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#94A3B8] transition-all text-xs font-medium outline-none"
+                          className="w-32 min-w-[124px] px-2.5 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#94A3B8] transition-all text-xs font-medium text-right tabular-nums outline-none"
                           type="number"
                           step="0.01"
                           placeholder="0.00"
@@ -928,53 +1109,44 @@ const Products = () => {
                             handleInlineEdit(product._id, 'sellingPrice', Number(e.target.value))
                           }
                           onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                          className="w-24 px-2 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] font-bold text-xs transition-all outline-none"
+                          className="w-32 min-w-[124px] px-2.5 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] font-bold text-xs text-right tabular-nums transition-all outline-none"
                           type="number"
                           step="0.01"
                         />
                       </td>
 
-                      {/* Stock Qty */}
+                      {/* Sourcing Badge */}
                       <td className="p-4">
-                        <div className="flex items-center gap-1">
-                          <input
-                            defaultValue={product.stockQty}
-                            onBlur={(e) =>
-                              handleInlineEdit(product._id, 'stockQty', Number(e.target.value))
-                            }
-                            onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                            className={`w-16 px-2 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] transition-all font-bold text-xs outline-none ${
-                              outOfStock
-                                ? 'text-[#EF4444]'
-                                : lowStock
-                                ? 'text-[#F59E0B]'
-                                : 'text-[#22C55E]'
-                            }`}
-                            type="number"
-                          />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {isInHouse ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#22C55E]/10 text-[#22C55E] border border-[#22C55E]/30 whitespace-nowrap">
+                              <Factory size={11} /> In-House
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/30 whitespace-nowrap">
+                              <Clock size={11} /> On-Order
+                            </span>
+                          )}
+                          {product.trackInventory && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FF7A18]/10 text-[#FF7A18] border border-[#FF7A18]/25 whitespace-nowrap">
+                              Tracked
+                            </span>
+                          )}
                         </div>
-                      </td>
-
-                      {/* Status Badge */}
-                      <td className="p-4">
-                        {outOfStock ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#EF4444]/10 text-[#EF4444] border border-[#EF4444]/30">
-                            <AlertCircle size={12} /> Out of Stock
-                          </span>
-                        ) : lowStock ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F59E0B]/10 text-[#F59E0B] border border-[#F59E0B]/30">
-                            <AlertTriangle size={12} /> Low Stock
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#22C55E]/10 text-[#22C55E] border border-[#22C55E]/30">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]"></span> In Stock
-                          </span>
-                        )}
                       </td>
 
                       {/* Actions */}
                       <td className="p-4 text-right">
                         <div className="flex gap-1.5 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+                          {!product.trackInventory && (
+                            <button
+                              onClick={() => handleTrackInInventory(product)}
+                              className="p-1.5 text-[#22C55E] hover:bg-[#22C55E]/10 rounded-lg transition-colors cursor-pointer"
+                              title="Track in Warehouse Inventory"
+                            >
+                              <Warehouse size={16} />
+                            </button>
+                          )}
                           <button
                             onClick={() => handleEdit(product)}
                             className="p-1.5 text-[#FF7A18] hover:bg-[#FF7A18]/10 rounded-lg transition-colors cursor-pointer"
@@ -996,7 +1168,7 @@ const Products = () => {
                 })
               ) : (
                 <tr>
-                  <td colSpan="11" className="text-center py-16">
+                  <td colSpan="10" className="text-center py-16">
                     <div className="flex flex-col items-center justify-center text-[#94A3B8]">
                       <Package size={48} className="mb-3 opacity-20 text-[#FF7A18]" />
                       <p className="text-base font-bold text-[#F8FAFC]">

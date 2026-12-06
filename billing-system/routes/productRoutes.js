@@ -6,15 +6,24 @@ const RestockAgent = require("../agents/RestockAgent");
 // Add product
 router.post("/", async (req, res) => {
   try {
-    const { stockQty } = req.body;
-    if (stockQty === undefined || stockQty === null || stockQty === "") {
-      return res.status(400).json({ error: "Stock quantity is required when adding a new product" });
-    }
-    const product = new Product(req.body);
+    const trackInventory = Boolean(req.body.trackInventory);
+    const parsedStock =
+      req.body.stockQty !== undefined && req.body.stockQty !== null && req.body.stockQty !== ""
+        ? Number(req.body.stockQty)
+        : 0;
+
+    const product = new Product({
+      ...req.body,
+      trackInventory,
+      sourcingType: req.body.sourcingType || (trackInventory ? "in_house" : "procured_on_order"),
+      stockQty: trackInventory ? parsedStock : 0
+    });
     await product.save();
 
-    // Immediate notification check
-    await RestockAgent.checkAndNotify(product);
+    // Immediate notification check (only for tracked inventory items)
+    if (product.trackInventory) {
+      await RestockAgent.checkAndNotify(product);
+    }
 
     res.json(product);
   } catch (err) {
@@ -44,12 +53,47 @@ router.post("/bulk-action", async (req, res) => {
       await Product.updateMany({ _id: { $in: productIds } }, { $set: { category: data.category } });
     } else if (action === 'update_price') {
       await Product.updateMany({ _id: { $in: productIds } }, { $set: { sellingPrice: Number(data.sellingPrice) } });
+    } else if (action === 'track_inventory') {
+      await Product.updateMany(
+        { _id: { $in: productIds } },
+        { $set: { trackInventory: true, sourcingType: 'in_house', status: 'Out of Stock' } }
+      );
+    } else if (action === 'procure_on_order') {
+      await Product.updateMany(
+        { _id: { $in: productIds } },
+        { $set: { trackInventory: false, sourcingType: 'procured_on_order', stockQty: 0, status: 'On-Order' } }
+      );
     } else {
       return res.status(400).json({ error: "Unknown action" });
     }
     res.json({ message: "Bulk action successful" });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Adjust stock (+ Stock In / - Stock Out)
+router.patch("/:id/stock", async (req, res) => {
+  try {
+    const { delta, stockQty } = req.body;
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ error: "Product not found" });
+
+    if (delta !== undefined) {
+      product.stockQty = Math.max(0, Number(product.stockQty || 0) + Number(delta));
+    } else if (stockQty !== undefined) {
+      product.stockQty = Math.max(0, Number(stockQty));
+    }
+
+    await product.save();
+
+    if (product.trackInventory) {
+      await RestockAgent.checkAndNotify(product);
+    }
+
+    res.json(product);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
@@ -62,8 +106,10 @@ router.put("/:id", async (req, res) => {
     Object.assign(product, req.body);
     await product.save();
 
-    // Immediate notification check
-    await RestockAgent.checkAndNotify(product);
+    // Immediate notification check (only for tracked inventory items)
+    if (product.trackInventory) {
+      await RestockAgent.checkAndNotify(product);
+    }
 
     res.json(product);
   } catch (err) {
