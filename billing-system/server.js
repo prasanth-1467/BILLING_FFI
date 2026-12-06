@@ -10,16 +10,26 @@ const { requireAuth, requireRole } = require("./middleware/auth");
 const app = express();
 const allowedOrigins = (
   process.env.ALLOWED_ORIGINS ||
-  "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173"
+  "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,https://billing-ffi.vercel.app"
 )
   .split(",")
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ""))
   .filter(Boolean);
+
+const allowedOriginPatterns = [
+  /^https:\/\/billing-ffi(-[a-z0-9-]+)?\.vercel\.app$/,
+  /^https:\/\/billing-[a-z0-9-]+-prasanthpts-projects\.vercel\.app$/
+];
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, "");
+      if (
+        allowedOrigins.includes(normalized) ||
+        allowedOriginPatterns.some((re) => re.test(normalized))
+      ) {
         return callback(null, true);
       }
       return callback(new Error("CORS policy: origin not allowed"));
