@@ -25,11 +25,11 @@ import {
   Warehouse,
   Factory,
   Clock,
-  Image as ImageIcon,
-  Upload
+  Image as ImageIcon
 } from 'lucide-react';
 import usePersistentState from '../hooks/usePersistentState';
-import { uploadProductImage, getOptimizedImageUrl } from '../utils/cloudinaryUpload';
+import { getCurrentUser } from '../services/authService';
+import ImageUploader from '../components/common/ImageUploader';
 
 const DEFAULT_CATEGORIES = [
   { name: 'Drip', startCode: 1001 },
@@ -40,6 +40,7 @@ const DEFAULT_CATEGORIES = [
 ];
 
 const Products = () => {
+  const isAdmin = getCurrentUser()?.role === 'admin';
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -63,7 +64,6 @@ const Products = () => {
   const [showForm, setShowForm] = usePersistentState('products.showForm', false);
   const [editingId, setEditingId] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [uploadingImage, setUploadingImage] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
 
   // Modals State
@@ -72,6 +72,11 @@ const Products = () => {
   const [showAddCategoryModal, setShowAddCategoryModal] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryStartCode, setNewCategoryStartCode] = useState('5001');
+  const [imageModalProduct, setImageModalProduct] = useState(null);
+  const [imageModalUrl, setImageModalUrl] = useState('');
+  const [imageModalPublicId, setImageModalPublicId] = useState('');
+  const [imageModalLabel, setImageModalLabel] = useState('');
+  const [savingImage, setSavingImage] = useState(false);
 
   // Product Form State
   const [form, setForm] = usePersistentState('products.form', {
@@ -87,7 +92,8 @@ const Products = () => {
     trackInventory: false,
     stockQty: '0',
     reorderLevel: 5,
-    imageUrl: ''
+    imageUrl: '',
+    imagePublicId: ''
   });
 
   useEffect(() => {
@@ -157,7 +163,8 @@ const Products = () => {
       trackInventory: false,
       stockQty: '0',
       reorderLevel: 5,
-      imageUrl: ''
+      imageUrl: '',
+      imagePublicId: ''
     });
     setEditingId(null);
     setShowForm(true);
@@ -212,7 +219,12 @@ const Products = () => {
         trackInventory: Boolean(form.trackInventory),
         stockQty: form.trackInventory ? (Number(form.stockQty) || 0) : 0,
         reorderLevel: Number(form.reorderLevel) || 5,
-        imageUrl: form.imageUrl || ''
+        ...(isAdmin
+          ? {
+              imageUrl: form.imageUrl || '',
+              imagePublicId: form.imagePublicId || ''
+            }
+          : {})
       };
 
       if (editingId) {
@@ -250,25 +262,58 @@ const Products = () => {
       trackInventory: Boolean(product.trackInventory),
       stockQty: product.stockQty ?? 0,
       reorderLevel: product.reorderLevel || 5,
-      imageUrl: product.imageUrl || ''
+      imageUrl: product.imageUrl || '',
+      imagePublicId: product.imagePublicId || ''
     });
     setEditingId(product._id);
     setShowForm(true);
   };
 
-  const handleProductImageUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingImage(true);
+  const openImageModal = (product) => {
+    setImageModalProduct(product);
+    setImageModalUrl(product.imageUrl || '');
+    setImageModalPublicId(product.imagePublicId || '');
+    setImageModalLabel(product.imageLabel || '');
+  };
+
+  const closeImageModal = () => {
+    if (savingImage) return;
+    setImageModalProduct(null);
+    setImageModalUrl('');
+    setImageModalPublicId('');
+    setImageModalLabel('');
+  };
+
+  const handleSaveProductImage = async () => {
+    if (!imageModalProduct || !isAdmin) return;
+    const trimmedLabel = imageModalLabel.trim();
+    setSavingImage(true);
     try {
-      const url = await uploadProductImage(file);
-      setForm((prev) => ({ ...prev, imageUrl: url }));
-    } catch (err) {
-      console.error('Image upload failed:', err);
-      alert(err.message || 'Failed to upload image');
+      await api.put(`/products/${imageModalProduct._id}`, {
+        imageUrl: imageModalUrl,
+        imagePublicId: imageModalPublicId,
+        imageLabel: trimmedLabel
+      });
+      setProducts((prev) =>
+        prev.map((p) =>
+          p._id === imageModalProduct._id
+            ? {
+                ...p,
+                imageUrl: imageModalUrl,
+                imagePublicId: imageModalPublicId,
+                imageLabel: trimmedLabel
+              }
+            : p
+        )
+      );
+      setImageModalProduct(null);
+      setImageModalUrl('');
+      setImageModalPublicId('');
+      setImageModalLabel('');
+    } catch (error) {
+      alert('Failed to update product image: ' + (error.response?.data?.error || error.message));
     } finally {
-      setUploadingImage(false);
-      e.target.value = '';
+      setSavingImage(false);
     }
   };
 
@@ -693,10 +738,11 @@ const Products = () => {
 
       {/* ADD / EDIT PRODUCT MODAL FORM */}
       {showForm && (
-        <form
-          onSubmit={handleCreate}
-          className="bg-[#111726] p-6 rounded-2xl shadow-2xl border border-[#1F2B45] space-y-5 animate-slideDown"
-        >
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm overflow-y-auto animate-fadeIn">
+          <form
+            onSubmit={handleCreate}
+            className="bg-[#111726] p-6 rounded-2xl shadow-2xl border border-[#1F2B45] space-y-5 w-full max-w-4xl max-h-[90vh] overflow-y-auto my-auto"
+          >
           <div className="flex items-center justify-between border-b border-[#1F2B45] pb-3">
             <h3 className="text-base font-bold text-[#F8FAFC] flex items-center gap-2">
               <Settings size={18} className="text-[#FF7A18]" />
@@ -910,58 +956,15 @@ const Products = () => {
               </>
             )}
 
-            {/* Product Image Upload (Cloudinary) */}
+            {/* Product Image Upload (Cloudinary - Admin Only) */}
             <div className="md:col-span-3 pt-2">
-              <label className="block text-xs font-bold text-[#94A3B8] uppercase tracking-wider mb-1.5">
-                Product Image (Optional · Hosted on Cloudinary)
-              </label>
-              <div className="flex flex-wrap items-center gap-4 bg-[#0B0F19] border border-[#1F2B45] rounded-xl p-3">
-                {form.imageUrl ? (
-                  <img
-                    src={getOptimizedImageUrl(form.imageUrl, 160)}
-                    alt="Product preview"
-                    className="w-16 h-16 rounded-xl object-cover border border-[#1F2B45] shrink-0"
-                  />
-                ) : (
-                  <div className="w-16 h-16 rounded-xl bg-[#111726] border border-dashed border-[#1F2B45] flex items-center justify-center text-[#64748B] shrink-0">
-                    <ImageIcon size={22} />
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#172033] hover:bg-[#1F2B45] text-[#F8FAFC] border border-[#1F2B45] cursor-pointer transition-colors">
-                    {uploadingImage ? (
-                      <>
-                        <Loader size={14} className="animate-spin text-[#FF7A18]" />
-                        <span>Uploading...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Upload size={14} className="text-[#FF7A18]" />
-                        <span>{form.imageUrl ? 'Change Image' : 'Upload Image'}</span>
-                      </>
-                    )}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleProductImageUpload}
-                      disabled={uploadingImage}
-                      className="hidden"
-                    />
-                  </label>
-
-                  {form.imageUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setForm((prev) => ({ ...prev, imageUrl: '' }))}
-                      className="px-3 py-2 rounded-xl text-xs font-bold text-[#EF4444] bg-[#EF4444]/10 hover:bg-[#EF4444]/20 border border-[#EF4444]/30 cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  )}
-                  <span className="text-[11px] text-[#64748B]">JPG, PNG, or WebP up to 5 MB</span>
-                </div>
-              </div>
+              <ImageUploader
+                isAdmin={isAdmin}
+                imageUrl={form.imageUrl}
+                onChange={({ imageUrl, imagePublicId }) =>
+                  setForm((prev) => ({ ...prev, imageUrl, imagePublicId }))
+                }
+              />
             </div>
           </div>
 
@@ -981,7 +984,8 @@ const Products = () => {
               {saving ? 'Saving...' : editingId ? 'Update Product' : 'Save Product'}
             </button>
           </div>
-        </form>
+          </form>
+        </div>
       )}
 
       {/* MAIN PRODUCTS TABLE */}
@@ -990,7 +994,7 @@ const Products = () => {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#0B0F19] border-b border-[#1F2B45] text-[11px] uppercase tracking-wider font-extrabold text-[#94A3B8]">
-                <th className="p-4 w-12">
+                <th className="px-2.5 py-3 w-9">
                   <input
                     type="checkbox"
                     className="rounded accent-[#FF7A18] w-4 h-4 cursor-pointer"
@@ -1000,15 +1004,15 @@ const Products = () => {
                     onChange={toggleSelectAll}
                   />
                 </th>
-                <th className="p-4">Code</th>
-                <th className="p-4 min-w-[240px]">Product Name & Category</th>
-                <th className="p-4">HSN</th>
-                <th className="p-4">Unit</th>
-                <th className="p-4 min-w-[84px] text-center">GST %</th>
-                <th className="p-4 min-w-[136px] text-right">Purchase (₹)</th>
-                <th className="p-4 min-w-[136px] text-right">Selling (₹)</th>
-                <th className="p-4">Sourcing</th>
-                <th className="p-4 text-right">Actions</th>
+                <th className="px-2 py-3 w-16">Code</th>
+                <th className="px-2.5 py-3 min-w-[160px]">Product Name & Category</th>
+                <th className="px-2 py-3 w-16">HSN</th>
+                <th className="px-2 py-3 w-14">Unit</th>
+                <th className="px-2 py-3 min-w-[72px] text-center">GST %</th>
+                <th className="px-2 py-3 min-w-[104px] text-right">Purchase (₹)</th>
+                <th className="px-2 py-3 min-w-[104px] text-right">Selling (₹)</th>
+                <th className="px-2 py-3 w-28">Sourcing</th>
+                <th className="px-2.5 py-3 w-24 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1F2B45]">
@@ -1024,7 +1028,7 @@ const Products = () => {
                         isChecked ? 'bg-[#FF7A18]/10' : ''
                       }`}
                     >
-                      <td className="p-4">
+                      <td className="px-2.5 py-3 w-9">
                         <input
                           type="checkbox"
                           className="rounded accent-[#FF7A18] w-4 h-4 cursor-pointer"
@@ -1034,67 +1038,67 @@ const Products = () => {
                       </td>
 
                       {/* Product Code */}
-                      <td className="p-4 font-mono font-bold text-xs">
-                        <span className="bg-[#0B0F19] px-2 py-1 rounded-md border border-[#1F2B45] text-[#F8FAFC]">
+                      <td className="px-2 py-3 font-mono font-bold text-xs">
+                        <span className="bg-[#0B0F19] px-1.5 py-1 rounded-md border border-[#1F2B45] text-[#F8FAFC]">
                           {product.productCode || product.code || '-'}
                         </span>
                       </td>
 
                       {/* Name & Category */}
-                      <td className="p-4 min-w-[240px]">
-                        <div className="flex items-center gap-3">
-                          {product.imageUrl && (
-                            <img
-                              src={getOptimizedImageUrl(product.imageUrl, 96)}
-                              alt={product.name}
-                              className="w-10 h-10 rounded-xl object-cover border border-[#1F2B45] shrink-0"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <div className="font-bold text-[#F8FAFC] text-sm">{product.name}</div>
-                            <div className="text-xs text-[#94A3B8] flex items-center gap-2 mt-0.5">
-                              <span className="inline-flex items-center gap-1 bg-[#FF7A18]/10 text-[#FF7A18] font-semibold px-2 py-0.5 rounded-md border border-[#FF7A18]/30 text-[11px]">
-                                <Tag size={10} />
-                                {product.category || 'Drip'}
+                      <td className="px-2.5 py-3 min-w-[160px]">
+                        <div className="min-w-0">
+                          <div className="font-bold text-[#F8FAFC] text-xs leading-snug">{product.name}</div>
+                          <div className="text-xs text-[#94A3B8] flex items-center gap-1.5 mt-0.5 flex-wrap">
+                            <span className="inline-flex items-center gap-1 bg-[#FF7A18]/10 text-[#FF7A18] font-semibold px-1.5 py-0.5 rounded-md border border-[#FF7A18]/30 text-[10px]">
+                              <Tag size={10} />
+                              {product.category || 'Drip'}
+                            </span>
+                            {product.imageUrl && (
+                              <span
+                                className="inline-flex items-center gap-1 bg-[#38BDF8]/10 text-[#38BDF8] font-semibold px-1.5 py-0.5 rounded-md border border-[#38BDF8]/30 text-[10px]"
+                                title="Product image uploaded"
+                              >
+                                <ImageIcon size={10} />
+                                Image
                               </span>
-                            </div>
+                            )}
                           </div>
                         </div>
                       </td>
 
                       {/* HSN */}
-                      <td className="p-4 text-xs font-mono text-[#94A3B8]">
+                      <td className="px-2 py-3 text-xs font-mono text-[#94A3B8]">
                         {product.hsn || '-'}
                       </td>
 
                       {/* Unit */}
-                      <td className="p-4 text-xs font-medium text-[#94A3B8]">
+                      <td className="px-2 py-3 text-xs font-medium text-[#94A3B8]">
                         {product.unit || 'Nos'}
                       </td>
 
                       {/* GST % */}
-                      <td className="p-4 min-w-[84px]">
+                      <td className="px-2 py-3 min-w-[72px] text-center">
                         <input
                           defaultValue={product.gstRate ?? 18}
                           onBlur={(e) =>
                             handleInlineEdit(product._id, 'gstRate', Number(e.target.value))
                           }
                           onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                          className="w-20 min-w-[72px] px-2 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] transition-all text-xs font-semibold text-center tabular-nums outline-none"
+                          className="!w-14 !px-1 !py-1 mx-auto border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] transition-all text-xs font-bold text-center tabular-nums outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           type="number"
                           step="0.01"
                         />
                       </td>
 
                       {/* Purchase Price */}
-                      <td className="p-4">
+                      <td className="px-2 py-3 min-w-[104px]">
                         <input
                           defaultValue={product.purchasePrice ?? ''}
                           onBlur={(e) =>
                             handleInlineEdit(product._id, 'purchasePrice', Number(e.target.value))
                           }
                           onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                          className="w-32 min-w-[124px] px-2.5 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#94A3B8] transition-all text-xs font-medium text-right tabular-nums outline-none"
+                          className="!w-24 !px-2 !py-1 ml-auto border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#94A3B8] transition-all text-xs font-medium text-right tabular-nums outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           type="number"
                           step="0.01"
                           placeholder="0.00"
@@ -1102,33 +1106,33 @@ const Products = () => {
                       </td>
 
                       {/* Selling Price */}
-                      <td className="p-4">
+                      <td className="px-2 py-3 min-w-[104px]">
                         <input
                           defaultValue={product.sellingPrice}
                           onBlur={(e) =>
                             handleInlineEdit(product._id, 'sellingPrice', Number(e.target.value))
                           }
                           onKeyDown={(e) => e.key === 'Enter' && e.target.blur()}
-                          className="w-32 min-w-[124px] px-2.5 py-1 border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] font-bold text-xs text-right tabular-nums transition-all outline-none"
+                          className="!w-24 !px-2 !py-1 ml-auto border border-transparent hover:border-[#1F2B45] focus:border-[#FF7A18] rounded-lg bg-transparent focus:bg-[#0B0F19] text-[#F8FAFC] font-bold text-xs text-right tabular-nums transition-all outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           type="number"
                           step="0.01"
                         />
                       </td>
 
                       {/* Sourcing Badge */}
-                      <td className="p-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <td className="px-2 py-3 w-28">
+                        <div className="flex flex-col items-start gap-1">
                           {isInHouse ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#22C55E]/10 text-[#22C55E] border border-[#22C55E]/30 whitespace-nowrap">
-                              <Factory size={11} /> In-House
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#22C55E]/10 text-[#22C55E] border border-[#22C55E]/30 whitespace-nowrap">
+                              <Factory size={10} /> In-House
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/30 whitespace-nowrap">
-                              <Clock size={11} /> On-Order
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/30 whitespace-nowrap">
+                              <Clock size={10} /> On-Order
                             </span>
                           )}
                           {product.trackInventory && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FF7A18]/10 text-[#FF7A18] border border-[#FF7A18]/25 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#FF7A18]/10 text-[#FF7A18] border border-[#FF7A18]/25 whitespace-nowrap">
                               Tracked
                             </span>
                           )}
@@ -1136,30 +1140,43 @@ const Products = () => {
                       </td>
 
                       {/* Actions */}
-                      <td className="p-4 text-right">
-                        <div className="flex gap-1.5 justify-end opacity-0 group-hover:opacity-100 transition-opacity">
+                      <td className="px-2.5 py-3 w-24 text-right">
+                        <div className="flex gap-1 justify-end opacity-75 group-hover:opacity-100 transition-opacity">
                           {!product.trackInventory && (
                             <button
                               onClick={() => handleTrackInInventory(product)}
-                              className="p-1.5 text-[#22C55E] hover:bg-[#22C55E]/10 rounded-lg transition-colors cursor-pointer"
+                              className="p-1 text-[#22C55E] hover:bg-[#22C55E]/10 rounded-lg transition-colors cursor-pointer"
                               title="Track in Warehouse Inventory"
                             >
-                              <Warehouse size={16} />
+                              <Warehouse size={15} />
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              onClick={() => openImageModal(product)}
+                              className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                product.imageUrl
+                                  ? 'text-[#38BDF8] hover:bg-[#38BDF8]/10'
+                                  : 'text-[#94A3B8] hover:text-[#38BDF8] hover:bg-[#38BDF8]/10'
+                              }`}
+                              title={product.imageUrl ? 'Change Product Image' : 'Add Product Image'}
+                            >
+                              <ImageIcon size={15} />
                             </button>
                           )}
                           <button
                             onClick={() => handleEdit(product)}
-                            className="p-1.5 text-[#FF7A18] hover:bg-[#FF7A18]/10 rounded-lg transition-colors cursor-pointer"
+                            className="p-1 text-[#FF7A18] hover:bg-[#FF7A18]/10 rounded-lg transition-colors cursor-pointer"
                             title="Edit Product"
                           >
-                            <Edit size={16} />
+                            <Edit size={15} />
                           </button>
                           <button
                             onClick={() => handleDelete(product._id)}
-                            className="p-1.5 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg transition-colors cursor-pointer"
+                            className="p-1 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg transition-colors cursor-pointer"
                             title="Delete Product"
                           >
-                            <Trash2 size={16} />
+                            <Trash2 size={15} />
                           </button>
                         </div>
                       </td>
@@ -1193,6 +1210,74 @@ const Products = () => {
           </table>
         </div>
       </div>
+
+      {/* QUICK PRODUCT IMAGE UPLOAD MODAL (ADMIN ONLY) */}
+      {imageModalProduct && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-[#111726] border border-[#1F2B45] rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-[#1F2B45] pb-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-[#F8FAFC] flex items-center gap-2">
+                  <ImageIcon size={18} className="text-[#38BDF8] shrink-0" />
+                  Product Image
+                </h3>
+                <p className="text-xs text-[#94A3B8] truncate mt-0.5">
+                  #{imageModalProduct.productCode || imageModalProduct.code} • {imageModalProduct.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeImageModal}
+                disabled={savingImage}
+                className="text-[#94A3B8] hover:text-[#F8FAFC] text-sm font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <ImageUploader
+              isAdmin={isAdmin}
+              imageUrl={imageModalUrl}
+              onChange={({ imageUrl, imagePublicId }) => {
+                setImageModalUrl(imageUrl);
+                setImageModalPublicId(imagePublicId);
+              }}
+            />
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#94A3B8] uppercase tracking-wider mb-1">
+                Image Display Name (Optional)
+              </label>
+              <input
+                type="text"
+                value={imageModalLabel}
+                onChange={(e) => setImageModalLabel(e.target.value)}
+                placeholder={imageModalProduct.name || 'Short name for gallery display...'}
+                className="w-full border border-[#1F2B45] rounded-xl px-3 py-2 text-xs font-semibold bg-[#0B0F19] text-[#F8FAFC] focus:border-[#FF7A18] outline-none"
+              />
+            </div>
+
+            <div className="flex gap-3 justify-end pt-3 border-t border-[#1F2B45]">
+              <button
+                type="button"
+                onClick={closeImageModal}
+                disabled={savingImage}
+                className="btn btn-outline px-4 py-2 text-xs font-semibold rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveProductImage}
+                disabled={savingImage}
+                className="btn btn-primary px-5 py-2 text-xs font-bold rounded-xl shadow-md cursor-pointer"
+              >
+                {savingImage ? 'Saving...' : 'Save Image'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL 1: BULK ASSIGN CATEGORY MODAL */}
       {showAssignCategoryModal && (

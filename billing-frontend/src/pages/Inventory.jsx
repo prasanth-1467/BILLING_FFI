@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import PageHeader from '../components/common/PageHeader';
 import TableSkeleton from '../components/common/TableSkeleton';
+import AccordionGallery from '../components/AccordionGallery';
 import api from '../services/api';
 import {
   Warehouse,
@@ -15,16 +16,25 @@ import {
   Trash2,
   Check,
   Image as ImageIcon,
-  Upload,
-  Loader
+  ChevronUp,
+  ChevronDown,
+  Pencil
 } from 'lucide-react';
-import { uploadProductImage, getOptimizedImageUrl } from '../utils/cloudinaryUpload';
+import { getOptimizedImageUrl } from '../utils/cloudinaryUpload';
+import { getCurrentUser } from '../services/authService';
+import ImageUploader from '../components/common/ImageUploader';
 
 const Inventory = () => {
+  const isAdmin = getCurrentUser()?.role === 'admin';
   const [allProducts, setAllProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'Low Stock' | 'Out of Stock' | 'In Stock'
+  const [showGallery, setShowGallery] = useState(true);
+  const [activeGalleryProductId, setActiveGalleryProductId] = useState(null);
+  const [editingImageLabelId, setEditingImageLabelId] = useState(null);
+  const [imageLabelDraft, setImageLabelDraft] = useState('');
+  const [savingImageLabel, setSavingImageLabel] = useState(false);
 
   // + Add to Inventory Modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -41,9 +51,9 @@ const Inventory = () => {
     unit: 'Nos',
     gstRate: '18',
     sellingPrice: '',
-    imageUrl: ''
+    imageUrl: '',
+    imagePublicId: ''
   });
-  const [uploadingImage, setUploadingImage] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Quick Stock In / Stock Out Modal
@@ -136,6 +146,50 @@ const Inventory = () => {
     });
   }, [trackedProducts, searchTerm, statusFilter]);
 
+  // Gallery items for AccordionGallery (tracked warehouse items with images)
+  const galleryItems = useMemo(
+    () =>
+      filteredTracked
+        .filter((p) => p.imageUrl)
+        .map((p) => ({
+          image: getOptimizedImageUrl(p.imageUrl, 900, ''),
+          label: p.imageLabel?.trim() || p.name,
+          alt: `${p.imageLabel?.trim() || p.name} (${p.productCode || p.code || ''})`,
+          product: p
+        })),
+    [filteredTracked]
+  );
+
+  const handleSaveImageLabel = async (productId) => {
+    if (!isAdmin || savingImageLabel) return;
+    const trimmed = imageLabelDraft.trim();
+    setSavingImageLabel(true);
+    try {
+      await api.put(`/products/${productId}`, { imageLabel: trimmed });
+      setAllProducts((prev) =>
+        prev.map((p) => (p._id === productId ? { ...p, imageLabel: trimmed } : p))
+      );
+      setEditingImageLabelId(null);
+      setImageLabelDraft('');
+    } catch (error) {
+      alert('Failed to update image name: ' + (error.response?.data?.error || error.message));
+    } finally {
+      setSavingImageLabel(false);
+    }
+  };
+
+  const handleGalleryActiveChange = useCallback((_, item) => {
+    if (item?.product?._id) {
+      setActiveGalleryProductId(item.product._id);
+    }
+  }, []);
+
+  const activeGalleryProduct = useMemo(() => {
+    if (!galleryItems.length) return null;
+    const found = galleryItems.find((g) => g.product._id === activeGalleryProductId);
+    return found ? found.product : galleryItems[0].product;
+  }, [galleryItems, activeGalleryProductId]);
+
   const handleSelectExistingCatalog = (id) => {
     setSelectedCatalogId(id);
     const matched = untrackedProducts.find((p) => p._id === id);
@@ -182,7 +236,12 @@ const Inventory = () => {
           reorderLevel: Number(reorderLevel) || 5,
           trackInventory: true,
           sourcingType: 'in_house',
-          imageUrl: newProduct.imageUrl || ''
+          ...(isAdmin
+            ? {
+                imageUrl: newProduct.imageUrl || '',
+                imagePublicId: newProduct.imagePublicId || ''
+              }
+            : {})
         });
       }
 
@@ -199,7 +258,8 @@ const Inventory = () => {
         unit: 'Nos',
         gstRate: '18',
         sellingPrice: '',
-        imageUrl: ''
+        imageUrl: '',
+        imagePublicId: ''
       });
       await fetchProducts();
     } catch (err) {
@@ -207,22 +267,6 @@ const Inventory = () => {
       alert(err.response?.data?.error || 'Failed to add product to inventory');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleNewImageUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingImage(true);
-    try {
-      const url = await uploadProductImage(file);
-      setNewProduct((prev) => ({ ...prev, imageUrl: url }));
-    } catch (err) {
-      console.error('Image upload failed:', err);
-      alert(err.message || 'Failed to upload image');
-    } finally {
-      setUploadingImage(false);
-      e.target.value = '';
     }
   };
 
@@ -355,6 +399,183 @@ const Inventory = () => {
         </div>
       </div>
 
+      {/* Warehouse Visual Stock Showcase (AccordionGallery) */}
+      {trackedProducts.length > 0 && (
+        <div className="bg-[#111726] rounded-2xl border border-[#1F2B45] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <ImageIcon size={18} className="text-[#FF7A18]" />
+              <div>
+                <h2 className="text-sm font-bold text-[#F8FAFC]">Warehouse Stock Showcase</h2>
+                <p className="text-[11px] text-[#94A3B8]">
+                  Hover or tap any product panel to inspect live stock & adjust quantities
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowGallery((prev) => !prev)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold text-[#94A3B8] hover:text-[#F8FAFC] bg-[#0B0F19] border border-[#1F2B45] cursor-pointer"
+            >
+              {showGallery ? (
+                <>
+                  <span>Hide Gallery</span>
+                  <ChevronUp size={14} />
+                </>
+              ) : (
+                <>
+                  <span>Show Gallery ({galleryItems.length})</span>
+                  <ChevronDown size={14} />
+                </>
+              )}
+            </button>
+          </div>
+
+          {showGallery && (
+            galleryItems.length > 0 ? (
+              <div className="space-y-4">
+                <AccordionGallery
+                  items={galleryItems}
+                  defaultIndex={0}
+                  accentColor="#FF7A18"
+                  overlayColor="#0B0F19"
+                  textColor="#F8FAFC"
+                  height={300}
+                  gap={10}
+                  radius={16}
+                  expandRatio={0.52}
+                  trigger="hover"
+                  grayscale={true}
+                  onActiveChange={handleGalleryActiveChange}
+                />
+
+                {/* Synced Active Product Details Strip */}
+                {activeGalleryProduct && (() => {
+                  const p = activeGalleryProduct;
+                  const qty = Number(p.stockQty || 0);
+                  const cost = Number(p.purchasePrice || 0);
+                  const threshold = Number(p.reorderLevel ?? 5);
+                  const val = Math.max(0, qty) * cost;
+                  const isOut = qty <= 0;
+                  const isLow = !isOut && qty <= threshold;
+
+                  return (
+                    <div className="bg-[#0B0F19] border border-[#1F2B45] rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-[#172033] border border-[#1F2B45] text-[#FF7A18] shrink-0">
+                          {p.productCode || p.code || '-'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          {editingImageLabelId === p._id ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={imageLabelDraft}
+                                onChange={(e) => setImageLabelDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveImageLabel(p._id);
+                                  } else if (e.key === 'Escape') {
+                                    setEditingImageLabelId(null);
+                                  }
+                                }}
+                                placeholder="Short display name for image..."
+                                autoFocus
+                                className="!w-64 max-w-full bg-[#111726] border border-[#FF7A18] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#F8FAFC] outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveImageLabel(p._id)}
+                                disabled={savingImageLabel}
+                                className="p-1.5 rounded-lg bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30 hover:bg-[#22C55E]/25 cursor-pointer"
+                                title="Save Image Name"
+                              >
+                                <Check size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingImageLabelId(null)}
+                                disabled={savingImageLabel}
+                                className="p-1.5 rounded-lg bg-[#172033] text-[#94A3B8] border border-[#1F2B45] hover:text-[#F8FAFC] cursor-pointer"
+                                title="Cancel"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 min-w-0">
+                              <h3 className="text-sm font-bold text-[#F8FAFC] truncate">
+                                {p.imageLabel?.trim() || p.name}
+                              </h3>
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingImageLabelId(p._id);
+                                    setImageLabelDraft(p.imageLabel?.trim() || p.name || '');
+                                  }}
+                                  className="p-1 rounded-md text-[#94A3B8] hover:text-[#FF7A18] hover:bg-[#FF7A18]/10 transition-colors cursor-pointer shrink-0"
+                                  title="Edit Image Display Name"
+                                >
+                                  <Pencil size={13} />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          <p className="text-[11px] text-[#94A3B8]">
+                            {p.category || 'General'} · {p.unit || 'Nos'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-5 text-xs">
+                        <div>
+                          <span className="text-[#94A3B8] block text-[10px] uppercase font-bold">On-Hand Stock</span>
+                          <span className={`font-mono font-black text-sm ${isOut ? 'text-[#EF4444]' : isLow ? 'text-[#F59E0B]' : 'text-[#22C55E]'}`}>
+                            {qty} {p.unit || 'Nos'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#94A3B8] block text-[10px] uppercase font-bold">Unit Cost</span>
+                          <span className="font-mono font-semibold text-[#F8FAFC] text-sm">
+                            ₹{cost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[#94A3B8] block text-[10px] uppercase font-bold">Stock Value</span>
+                          <span className="font-mono font-bold text-[#22C55E] text-sm">
+                            ₹{val.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => setAdjustModal({ isOpen: true, product: p, type: 'in', qty: '1' })}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30 hover:bg-[#22C55E]/25 cursor-pointer"
+                          >
+                            <Plus size={13} /> In
+                          </button>
+                          <button
+                            onClick={() => setAdjustModal({ isOpen: true, product: p, type: 'out', qty: '1' })}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/30 hover:bg-[#F59E0B]/25 cursor-pointer"
+                          >
+                            <Minus size={13} /> Out
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="bg-[#0B0F19] border border-dashed border-[#1F2B45] rounded-xl p-6 text-center text-xs text-[#94A3B8]">
+                Upload product images in <strong>Product Catalog</strong> or <strong>Add to Inventory</strong> to showcase your warehouse stock visually here.
+              </div>
+            )
+          )}
+        </div>
+      )}
+
       {/* Search & Status Filter */}
       <div className="bg-[#111726] p-4 rounded-2xl border border-[#1F2B45] flex flex-col sm:flex-row gap-3 items-center justify-between">
         <div className="relative flex-1 w-full">
@@ -417,7 +638,7 @@ const Inventory = () => {
                             <img
                               src={getOptimizedImageUrl(p.imageUrl, 96)}
                               alt={p.name}
-                              className="w-10 h-10 rounded-xl object-cover border border-[#1F2B45] shrink-0"
+                              className="w-10 h-10 bg-slate-100 border border-slate-300 rounded-md p-1 object-contain shrink-0"
                             />
                           )}
                           <div>
@@ -628,42 +849,15 @@ const Inventory = () => {
                     />
                   </div>
                   <div className="col-span-2">
-                    <label className="block text-xs font-bold text-[#94A3B8] uppercase mb-1">
-                      Product Image (Optional)
-                    </label>
-                    <div className="flex items-center gap-3 bg-[#0B0F19] border border-[#1F2B45] rounded-xl p-2.5">
-                      {newProduct.imageUrl ? (
-                        <img
-                          src={getOptimizedImageUrl(newProduct.imageUrl, 120)}
-                          alt="Preview"
-                          className="w-12 h-12 rounded-lg object-cover border border-[#1F2B45]"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-lg bg-[#111726] border border-dashed border-[#1F2B45] flex items-center justify-center text-[#64748B]">
-                          <ImageIcon size={18} />
-                        </div>
-                      )}
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#172033] text-[#F8FAFC] border border-[#1F2B45] cursor-pointer">
-                        {uploadingImage ? (
-                          <>
-                            <Loader size={13} className="animate-spin text-[#FF7A18]" />
-                            <span>Uploading...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Upload size={13} className="text-[#FF7A18]" />
-                            <span>{newProduct.imageUrl ? 'Change' : 'Upload Image'}</span>
-                          </>
-                        )}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={handleNewImageUpload}
-                          disabled={uploadingImage}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
+                    <ImageUploader
+                      isAdmin={isAdmin}
+                      imageUrl={newProduct.imageUrl}
+                      label="Product Image (Optional)"
+                      compact={true}
+                      onChange={({ imageUrl, imagePublicId }) =>
+                        setNewProduct((prev) => ({ ...prev, imageUrl, imagePublicId }))
+                      }
+                    />
                   </div>
                 </div>
               )}

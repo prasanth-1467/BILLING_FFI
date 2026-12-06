@@ -1,11 +1,35 @@
 const express = require("express");
 const router = express.Router();
+const jwt = require("jsonwebtoken");
 const Product = require("../models/Product");
+const User = require("../models/User");
 const RestockAgent = require("../agents/RestockAgent");
+
+// Resolve authenticated user from Bearer token (returns null if missing/invalid)
+const getRequestUser = async (req) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+    const token = authHeader.split(" ")[1];
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
+    if (!decoded || !decoded.userId) return null;
+    return await User.findById(decoded.userId).select("role isActive");
+  } catch {
+    return null;
+  }
+};
 
 // Add product
 router.post("/", async (req, res) => {
   try {
+    const hasImageFields = Boolean(req.body.imageUrl || req.body.imagePublicId || req.body.imageLabel);
+    if (hasImageFields) {
+      const caller = await getRequestUser(req);
+      if (!caller || caller.role !== "admin") {
+        return res.status(403).json({ error: "Only admins can upload or set product images." });
+      }
+    }
+
     const trackInventory = Boolean(req.body.trackInventory);
     const parsedStock =
       req.body.stockQty !== undefined && req.body.stockQty !== null && req.body.stockQty !== ""
@@ -103,7 +127,25 @@ router.put("/:id", async (req, res) => {
     const product = await Product.findById(req.params.id);
     if (!product) return res.status(404).json({ error: "Product not found" });
 
-    Object.assign(product, req.body);
+    const body = { ...req.body };
+    const isModifyingImage =
+      (body.imageUrl !== undefined && body.imageUrl !== (product.imageUrl || "")) ||
+      (body.imagePublicId !== undefined && body.imagePublicId !== (product.imagePublicId || "")) ||
+      (body.imageLabel !== undefined && body.imageLabel !== (product.imageLabel || ""));
+
+    if (isModifyingImage) {
+      const caller = await getRequestUser(req);
+      if (!caller || caller.role !== "admin") {
+        return res.status(403).json({ error: "Only admins can upload, replace, or remove product images." });
+      }
+    } else {
+      // Strip unchanged image fields for non-admins so normal stock/price edits work cleanly
+      delete body.imageUrl;
+      delete body.imagePublicId;
+      delete body.imageLabel;
+    }
+
+    Object.assign(product, body);
     await product.save();
 
     // Immediate notification check (only for tracked inventory items)

@@ -34,17 +34,21 @@ export async function uploadProductImage(file) {
         throw new Error(data?.error?.message || 'Cloudinary image upload failed.');
     }
 
-    return data.secure_url;
+    return {
+        imageUrl: data.secure_url,
+        imagePublicId: data.public_id || ''
+    };
 }
 
 /**
  * Inserts Cloudinary auto-format, auto-quality, and thumbnail sizing transforms
  * into a Cloudinary /upload/ URL for fast rendering in tables and modals.
  */
-export function getOptimizedImageUrl(url, width = 120) {
+export function getOptimizedImageUrl(url, width = 120, crop = 'fill') {
     if (!url || typeof url !== 'string') return '';
     if (!url.includes('res.cloudinary.com') || !url.includes('/upload/')) {
         return url;
     }
-    return url.replace('/upload/', `/upload/f_auto,q_auto,w_${width},c_fill/`);
+    const transform = crop ? `f_auto,q_auto,w_${width},c_${crop}` : `f_auto,q_auto,w_${width}`;
+    return url.replace('/upload/', `/upload/${transform}/`);
 }

@@ -18,6 +18,8 @@ const productSchema = new mongoose.Schema({
     default: "procured_on_order"
   },
   imageUrl: { type: String, default: "" },
+  imagePublicId: { type: String, default: "" },
+  imageLabel: { type: String, default: "" },
   status: { type: String, default: "On-Order" }
 });
 
