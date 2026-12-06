@@ -578,21 +578,21 @@ const Inventory = () => {
 
       {/* Search & Status Filter */}
       <div className="bg-[#111726] p-4 rounded-2xl border border-[#1F2B45] flex flex-col sm:flex-row gap-3 items-center justify-between">
-        <div className="relative flex-1 w-full">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8]" size={16} />
+        <div className="relative flex-1 min-w-0 w-full">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#94A3B8] pointer-events-none" size={16} />
           <input
             type="text"
             placeholder="Search warehouse items by name, code, category..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="pl-10 w-full h-10 bg-[#0B0F19] border border-[#1F2B45] rounded-xl focus:border-[#FF7A18] text-sm text-[#F8FAFC] placeholder-[#94A3B8]/50 outline-none"
+            className="!pl-10 w-full h-10 bg-[#0B0F19] border border-[#1F2B45] rounded-xl focus:border-[#FF7A18] text-sm text-[#F8FAFC] placeholder-[#94A3B8]/50 outline-none"
           />
         </div>
 
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="h-10 w-full sm:w-48 border border-[#1F2B45] rounded-xl text-xs font-semibold px-3 bg-[#0B0F19] text-[#F8FAFC] outline-none cursor-pointer focus:border-[#FF7A18]"
+          className="h-10 w-full sm:!w-52 shrink-0 border border-[#1F2B45] rounded-xl text-xs font-semibold px-3 bg-[#0B0F19] text-[#F8FAFC] outline-none cursor-pointer focus:border-[#FF7A18]"
         >
           <option value="All">All Tracked Items</option>
           <option value="In Stock">In Stock</option>

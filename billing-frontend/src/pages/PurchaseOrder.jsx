@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import api from '../services/api';
-import { Plus, Trash2, Save, ShoppingCart, Loader, FileText, ArrowLeft, Calculator, User, FileCheck } from 'lucide-react';
+import { Plus, Trash2, Save, ShoppingCart, Loader, FileText, ArrowLeft, Calculator, User, FileCheck, GripVertical, ArrowUp, ArrowDown } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 const PurchaseOrder = () => {
@@ -219,6 +219,19 @@ const PurchaseOrder = () => {
     // Remove item from table
     const handleRemoveItem = (index) => {
         setItems(items.filter((_, i) => i !== index));
+    };
+
+    const [draggedItemIdx, setDraggedItemIdx] = useState(null);
+    const [dragOverItemIdx, setDragOverItemIdx] = useState(null);
+
+    const moveItem = (fromIndex, toIndex) => {
+        if (toIndex < 0 || toIndex >= items.length || fromIndex === toIndex) return;
+        setItems((prev) => {
+            const updated = [...prev];
+            const [moved] = updated.splice(fromIndex, 1);
+            updated.splice(toIndex, 0, moved);
+            return updated;
+        });
     };
 
     // Table cell edits
@@ -679,6 +692,7 @@ const PurchaseOrder = () => {
                     <table className="w-full text-left border-collapse text-sm">
                         <thead>
                             <tr className="bg-[#172033] border-b border-[#1F2B45] text-xs uppercase tracking-wider text-[#94A3B8]">
+                                <th className="p-4 font-semibold w-16">#</th>
                                 <th className="p-4 font-semibold">Product Description</th>
                                 <th className="p-4 font-semibold w-40">Model No</th>
                                 <th className="p-4 font-semibold w-32">Qty</th>
@@ -686,12 +700,41 @@ const PurchaseOrder = () => {
                                 <th className="p-4 font-semibold w-36">Rate (₹)</th>
                                 <th className="p-4 font-semibold w-28">GST %</th>
                                 <th className="p-4 font-semibold w-36 text-right">Amount (₹)</th>
-                                <th className="p-4 font-semibold w-16 text-center">Action</th>
+                                <th className="p-4 font-semibold w-28 text-center">Action</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-[#1F2B45]">
                             {items.map((item, index) => (
-                                <tr key={index} className="table-record-row hover:bg-[#FFF0E5] dark:hover:bg-[#172033]/50 transition-colors">
+                                <tr
+                                    key={index}
+                                    draggable
+                                    onDragStart={() => setDraggedItemIdx(index)}
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        if (dragOverItemIdx !== index) setDragOverItemIdx(index);
+                                    }}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        if (draggedItemIdx !== null) moveItem(draggedItemIdx, index);
+                                        setDraggedItemIdx(null);
+                                        setDragOverItemIdx(null);
+                                    }}
+                                    onDragEnd={() => {
+                                        setDraggedItemIdx(null);
+                                        setDragOverItemIdx(null);
+                                    }}
+                                    className={`table-record-row hover:bg-[#FFF0E5] dark:hover:bg-[#172033]/50 transition-colors ${
+                                        dragOverItemIdx === index && draggedItemIdx !== index
+                                            ? 'border-t-2 border-t-[#FF7A18] bg-[#FF7A18]/10'
+                                            : ''
+                                    } ${draggedItemIdx === index ? 'opacity-50' : ''}`}
+                                >
+                                    <td className="p-4 text-[#64748B] cursor-grab active:cursor-grabbing select-none" title="Drag to reorder">
+                                        <div className="flex items-center gap-1.5">
+                                            <GripVertical size={14} className="text-[#64748B]" />
+                                            <span className="font-mono text-xs font-bold text-[#94A3B8]">{index + 1}</span>
+                                        </div>
+                                    </td>
                                     <td className="p-4">
                                         {!item.product ? (
                                             <input
@@ -765,19 +808,40 @@ const PurchaseOrder = () => {
                                         ₹ {(item.rate * item.qty).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                     </td>
                                     <td className="p-4 text-center">
-                                        <button
-                                            type="button"
-                                            onClick={() => handleRemoveItem(index)}
-                                            className="text-red-500 hover:bg-red-50 p-2 rounded-md transition-colors"
-                                        >
-                                            <Trash2 size={16} />
-                                        </button>
+                                        <div className="flex items-center justify-center gap-1">
+                                            <button
+                                                type="button"
+                                                disabled={index === 0}
+                                                onClick={() => moveItem(index, index - 1)}
+                                                className="p-1.5 text-[#94A3B8] hover:text-[#FF7A18] hover:bg-[#172033] rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                title="Move Up"
+                                            >
+                                                <ArrowUp size={14} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={index === items.length - 1}
+                                                onClick={() => moveItem(index, index + 1)}
+                                                className="p-1.5 text-[#94A3B8] hover:text-[#FF7A18] hover:bg-[#172033] rounded-md transition-colors disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                                title="Move Down"
+                                            >
+                                                <ArrowDown size={14} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveItem(index)}
+                                                className="text-red-500 hover:bg-red-50 p-1.5 rounded-md transition-colors cursor-pointer"
+                                                title="Remove Item"
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))}
                             {items.length === 0 && (
                                 <tr>
-                                    <td colSpan="8" className="text-center py-12 text-[#64748B]">
+                                    <td colSpan="9" className="text-center py-12 text-[#64748B]">
                                         <div className="flex flex-col items-center">
                                             <FileText size={48} className="mb-3 opacity-20" />
                                             <p className="font-semibold text-[#94A3B8]">No items added to Purchase Order yet</p>

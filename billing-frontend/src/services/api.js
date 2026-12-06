@@ -21,4 +21,22 @@ api.interceptors.request.use(
   }
 );
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error.response?.status;
+    const reqUrl = error.config?.url || "";
+    const isAuthRequest = reqUrl.includes("/auth/login") || reqUrl.includes("/auth/register");
+
+    if (status === 401 && !isAuthRequest) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      if (window.location.pathname !== "/login") {
+        window.location.href = "/login";
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
 export default api;

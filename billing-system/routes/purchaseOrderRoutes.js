@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const PurchaseOrder = require("../models/PurchaseOrder");
+const { requireRole } = require("../middleware/auth");
 
 // CREATE PO
 router.post("/", async (req, res) => {
@@ -121,7 +122,7 @@ router.patch("/:id", async (req, res) => {
 });
 
 // DELETE PO
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   try {
     const po = await PurchaseOrder.findById(req.params.id);
     if (!po) return res.status(404).json({ error: "Purchase Order not found" });

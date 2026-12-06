@@ -1,31 +1,15 @@
 const express = require("express");
 const router = express.Router();
-const jwt = require("jsonwebtoken");
 const Product = require("../models/Product");
-const User = require("../models/User");
 const RestockAgent = require("../agents/RestockAgent");
-
-// Resolve authenticated user from Bearer token (returns null if missing/invalid)
-const getRequestUser = async (req) => {
-  try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "secretkey");
-    if (!decoded || !decoded.userId) return null;
-    return await User.findById(decoded.userId).select("role isActive");
-  } catch {
-    return null;
-  }
-};
+const { requireRole } = require("../middleware/auth");
 
 // Add product
 router.post("/", async (req, res) => {
   try {
     const hasImageFields = Boolean(req.body.imageUrl || req.body.imagePublicId || req.body.imageLabel);
     if (hasImageFields) {
-      const caller = await getRequestUser(req);
-      if (!caller || caller.role !== "admin") {
+      if (!req.user || req.user.role !== "admin") {
         return res.status(403).json({ error: "Only admins can upload or set product images." });
       }
     }
@@ -61,8 +45,8 @@ router.get("/", async (req, res) => {
   res.json(products);
 });
 
-// Bulk actions
-router.post("/bulk-action", async (req, res) => {
+// Bulk actions (admin only)
+router.post("/bulk-action", requireRole("admin"), async (req, res) => {
   const { action, productIds, data } = req.body;
   if (!action || !productIds || !Array.isArray(productIds)) {
     return res.status(400).json({ error: "Invalid request" });
@@ -134,8 +118,7 @@ router.put("/:id", async (req, res) => {
       (body.imageLabel !== undefined && body.imageLabel !== (product.imageLabel || ""));
 
     if (isModifyingImage) {
-      const caller = await getRequestUser(req);
-      if (!caller || caller.role !== "admin") {
+      if (!req.user || req.user.role !== "admin") {
         return res.status(403).json({ error: "Only admins can upload, replace, or remove product images." });
       }
     } else {
@@ -159,8 +142,8 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-// Delete product
-router.delete("/:id", async (req, res) => {
+// Delete product (admin only)
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   await Product.findByIdAndDelete(req.params.id);
   res.json({ message: "Deleted" });
 });

@@ -20,9 +20,21 @@ import { isAuthenticated } from './services/authService';
 import EWayBillSandbox from './pages/EWayBillSandbox';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 const ProtectedRoute = () => {
-  return isAuthenticated() ? <Outlet /> : <Navigate to="/login" replace />;
+  const authed = isAuthenticated();
+
+  useEffect(() => {
+    if (!authed) return;
+    api.get('/auth/me').then((res) => {
+      if (res.data) {
+        localStorage.setItem('user', JSON.stringify(res.data));
+      }
+    }).catch(() => {});
+  }, [authed]);
+
+  return authed ? <Outlet /> : <Navigate to="/login" replace />;
 };
 
 function App() {
@@ -32,9 +44,10 @@ function App() {
   }, []);
 
   return (
-    <ThemeProvider>
-      <ToastProvider>
-        <BrowserRouter>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <ToastProvider>
+          <BrowserRouter>
           <Routes>
         <Route path="/login" element={<Login />} />
 
@@ -72,6 +85,7 @@ function App() {
     </BrowserRouter>
     </ToastProvider>
   </ThemeProvider>
+  </ErrorBoundary>
   );
 }
 

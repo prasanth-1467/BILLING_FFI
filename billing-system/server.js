@@ -5,9 +5,27 @@ const mongoose = require("mongoose");
 require("dotenv").config();
 const cors = require("cors");
 const morgan = require("morgan");
+const { requireAuth, requireRole } = require("./middleware/auth");
 
 const app = express();
-app.use(cors());
+const allowedOrigins = (
+  process.env.ALLOWED_ORIGINS ||
+  "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173"
+)
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("CORS policy: origin not allowed"));
+    }
+  })
+);
 app.use(express.json());
 app.use(morgan("dev"));
 
@@ -34,16 +52,16 @@ mongoose.connect(process.env.MONGO_URI, {
   .catch(err => console.log(err));
 
 
-app.use("/api/products", require("./routes/productRoutes"));
-app.use("/api/customers", require("./routes/customerRoutes"));
-app.use("/api/quotations", require("./routes/quotationRoutes"));
-app.use("/api/invoices", require("./routes/invoiceRoutes"));
-app.use("/api/stats", require("./routes/statsRoutes"));
+app.use("/api/products", requireAuth, require("./routes/productRoutes"));
+app.use("/api/customers", requireAuth, require("./routes/customerRoutes"));
+app.use("/api/quotations", requireAuth, require("./routes/quotationRoutes"));
+app.use("/api/invoices", requireAuth, require("./routes/invoiceRoutes"));
+app.use("/api/stats", requireAuth, require("./routes/statsRoutes"));
 app.use("/api/auth", require("./routes/authRoutes"));
-app.use("/api/suppliers", require("./routes/supplierRoutes"));
-app.use("/api/purchase-orders", require("./routes/purchaseOrderRoutes"));
-app.use("/api/notifications", require("./routes/notificationRoutes"));
-app.use("/api/settings", require("./routes/settingsRoutes"));
+app.use("/api/suppliers", requireAuth, require("./routes/supplierRoutes"));
+app.use("/api/purchase-orders", requireAuth, require("./routes/purchaseOrderRoutes"));
+app.use("/api/notifications", requireAuth, require("./routes/notificationRoutes"));
+app.use("/api/settings", requireAuth, require("./routes/settingsRoutes"));
 
 
 app.get("/health", async (req, res) => {
@@ -71,8 +89,11 @@ app.get("/", (req, res) => {
   });
 });
 
-// Debug endpoint to check env variables (without showing values)
-app.get("/api/debug/env", (req, res) => {
+// Debug endpoint to check env variables (admin-only, disabled in production)
+app.get("/api/debug/env", requireAuth, requireRole("admin"), (req, res) => {
+  if (process.env.NODE_ENV === "production") {
+    return res.status(404).json({ error: "Not found" });
+  }
   res.json({
     RESEND_API_KEY: !!process.env.RESEND_API_KEY,
     EMAIL_FROM: process.env.EMAIL_FROM || "onboarding@resend.dev",

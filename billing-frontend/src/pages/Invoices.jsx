@@ -772,8 +772,25 @@ const Invoices = () => {
         previewWindow.document.close();
     };
 
-    const handleViewPdf = (id) => {
-        window.open(`${import.meta.env.VITE_API_URL}/invoices/${id}/pdf?includeSignature=${includeSignature}&includeSeal=${includeSeal}&includeShippingAddress=${includeShippingAddress}&theme=${selectedTheme}&copyType=${copyType}`, '_blank', 'noopener,noreferrer');
+    const handleViewPdf = async (id) => {
+        try {
+            const response = await api.get(`/invoices/${id}/pdf`, {
+                params: {
+                    includeSignature,
+                    includeSeal,
+                    includeShippingAddress,
+                    theme: selectedTheme,
+                    copyType
+                },
+                responseType: 'blob'
+            });
+            const blob = new Blob([response.data], { type: 'application/pdf' });
+            const url = window.URL.createObjectURL(blob);
+            window.open(url, '_blank', 'noopener,noreferrer');
+            setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+        } catch (err) {
+            alert('Failed to open PDF: ' + (err.response?.data?.error || err.message));
+        }
     };
 
     const handlePrint = async (id, customOptions = null) => {

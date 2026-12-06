@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Invoice = require("../models/Invoice");
+const { requireRole } = require("../middleware/auth");
 const Quotation = require("../models/Quotation");
 const Product = require("../models/Product");
 const Counter = require("../models/Counter"); // Added Counter import
@@ -392,8 +393,8 @@ router.patch("/:id", async (req, res) => {
   }
 });
 
-// DELETE INVOICE
-router.delete("/:id", async (req, res) => {
+// DELETE INVOICE (admin only)
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   try {
     const invoice = await Invoice.findByIdAndDelete(req.params.id);
     if (!invoice) return res.status(404).json({ error: "Invoice not found" });
